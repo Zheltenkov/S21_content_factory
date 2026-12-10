@@ -87,7 +87,7 @@ svg.icon { width: 16px; height: 16px; flex-shrink: 0; }
 .block-head { display: flex; justify-content: space-between; align-items: center; }
 label, .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; }
 label em, .field em { color: var(--del); font-style: normal; }
-input:not([type=checkbox]):not([type=file]), select, textarea { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--field); border-radius: 10px; background: var(--surface); font-size: 14px; font-weight: 400; }
+input:not([type=checkbox]):not([type=file]):not([type=radio]), select, textarea { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--field); border-radius: 10px; background: var(--surface); font-size: 14px; font-weight: 400; }
 textarea { resize: vertical; line-height: 1.5; }
 input[type=file] { display: none; }
 .grid-2, .grid-3, .grid-story { display: grid; gap: 12px; }
@@ -230,7 +230,7 @@ button.card-head[aria-expanded="true"] svg { transform: rotate(180deg); }
 /* Текущий вопрос — над полем ввода. Методолог отвечал на первый из трёх и листал ленту вверх
    за вторым; теперь листать нечего, на место отвеченного встаёт следующий. */
 .ask-now { max-width: var(--chat-width); margin: 0 auto 10px; }
-.ask-now-body { border: 1px solid var(--line-2); border-left: 3px solid var(--accent); border-radius: 14px;
+.ask-now-body { border: 1px solid var(--line-2); border-radius: 14px;
   background: var(--surface); padding: 12px 16px; display: flex; flex-direction: column; gap: 6px; }
 .ask-now-head { display: flex; align-items: center; gap: 8px; }
 .ask-now-text { font-size: 15px; line-height: 1.45; }
@@ -380,3 +380,35 @@ button.card-head[aria-expanded="true"] svg { transform: rotate(180deg); }
 .task-field-dialog::backdrop { background: rgba(20, 28, 24, .4); }
 .task-field-dialog h3 { margin: 0 0 14px; }
 .task-field-dialog textarea { box-sizing: border-box; width: 100%; }
+
+/* Compact decisions preserve the full learning outcomes and use the existing visual vocabulary. */
+.decision-summary { display: grid; gap: 12px; margin: 8px 0 20px; }
+.decision-summary h3, .preview-state h3 { margin: 0; font-size: 17px; }
+.decision-outcomes { margin: 0; padding-left: 22px; display: grid; gap: 8px; }
+.saved-decisions { padding-top: 12px; border-top: 1px solid var(--line); }
+.saved-decisions summary { cursor: pointer; font-weight: 600; }
+.decision-row { padding: 12px 0; display: grid; gap: 6px; }
+.decision-row p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.answer-controls { display: grid; gap: 10px; margin-top: 12px; }
+.answer-options { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; min-width: 0; }
+.answer-options legend { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+.answer-option { display: flex; flex-direction: row; gap: 10px; align-items: flex-start; padding: 4px 0; cursor: pointer; font-size: 14px; }
+.answer-option input { width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--accent-ink); margin: 2px 0; }
+.answer-option span { overflow-wrap: anywhere; }
+.answer-text { width: 100%; box-sizing: border-box; min-height: 64px; }
+.preview-state { display: grid; gap: 12px; }
+.preview-state .actions { flex-wrap: wrap; }
+.preview-text { max-height: none; overflow-wrap: anywhere; }
+.panel .tabs { overflow-x: auto; flex-shrink: 0; }
+@media (max-width: 760px) { .answer-controls .button { width: 100%; } }
+
+.ask-now-body { max-height: min(46vh, 420px); overflow-y: auto; }
+.task-field-dialog { max-height: calc(100dvh - 32px); overflow: auto; }
+.task-field-dialog .actions { flex-wrap: wrap; }
+.task-field-dialog label { flex-direction: row; align-items: flex-start; }
+/* Keep stage navigation available without forcing the workspace wider than the viewport. */
+@media (min-width: 761px) and (max-width: 1440px) {
+  .stepper { flex-wrap: wrap; justify-content: flex-end; max-width: 44%; }
+  .stepper li:not(.current) span { display: none; }
+}
+@media (max-width: 600px) { .answer-options { grid-template-columns: minmax(0, 1fr); } }

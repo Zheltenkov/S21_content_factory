@@ -1040,5 +1040,13 @@
     "src/content_factory/catalog/artifacts/live_hierarchy_sync_report.json",
     "src/content_factory/catalog/artifacts/llm_usage.jsonl",
     "project_generator_lab/tests/concept/fixtures/.gitattributes"
-  ]
+  ],
+  "git_verification": {
+    "snapshot_commit": "2ff8a36149fc830c78fe4f03874359e9588f01f9",
+    "runtime_files": 1027,
+    "exact_bytes": 423,
+    "git_line_ending_normalization": 604,
+    "substantive_mismatches": []
+  },
+  "hash_note": "files contains SHA256 of raw runtime bytes; Git normalizes CRLF text to LF. Every committed source matches runtime exactly or only differs in line endings."
 }

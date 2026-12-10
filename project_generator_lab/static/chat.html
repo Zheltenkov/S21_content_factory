@@ -5,10 +5,10 @@
   <title>Подготовка проекта · Школа 21</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="static/css/fonts.css">
-  <link rel="stylesheet" href="static/chat.css?v=20261201-field-edit">
-  <script src="static/chat-review.js?v=20261201-field-edit" defer></script>
-  <script src="static/content.js?v=20261201-field-edit" defer></script>
-  <script src="static/chat.js?v=20261201-field-edit" defer></script>
+  <link rel="stylesheet" href="static/chat.css?v=20261210-metodolog-01">
+  <script src="static/chat-review.js?v=20261210-metodolog-01" defer></script>
+  <script src="static/content.js?v=20261210-metodolog-01" defer></script>
+  <script src="static/chat.js?v=20261210-metodolog-01" defer></script>
 </head>
 <body>
 <div class="app intake-mode" id="app">
@@ -127,6 +127,7 @@
         <button type="button" class="icon-button menu-toggle" data-toggle="side" aria-label="Открыть список проектов"><span data-icon="menu"></span></button>
         <div class="conv-title"><strong id="convTitle"></strong><small id="convSub"></small></div>
         <ol class="stepper" id="stepper" aria-label="Этапы подготовки"></ol>
+        <button type="button" class="button secondary small" id="previewButton">Предпросмотр</button>
         <button type="button" class="button secondary small panel-toggle" data-toggle="panel" aria-label="Показать задание на генерацию">Задание<span class="count" id="panelCount" hidden></span></button>
       </header>
       <div class="messages" id="messages" aria-live="polite"><div class="column" id="messageColumn"></div></div>
@@ -153,6 +154,7 @@
     </div>
     <div class="tabs" role="tablist" aria-label="Задание">
       <button type="button" role="tab" data-tab="fields">Поля</button>
+      <button type="button" role="tab" data-tab="preview">Предпросмотр</button>
       <button type="button" role="tab" data-tab="history">История</button>
       <button type="button" role="tab" data-tab="context">Контекст ИИ</button>
     </div>

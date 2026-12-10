@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import Field
 
@@ -20,6 +20,8 @@ class Resolution(Contract):
     key: str = ""
     question: str
     answer: str
+    # A received answer may explicitly leave an input unknown; it is not a confirmed project fact.
+    state: Literal["answered", "unknown"] = "answered"
     basis: dict[str, str] = Field(default_factory=dict)
 
 

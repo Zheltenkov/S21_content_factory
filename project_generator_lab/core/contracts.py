@@ -34,7 +34,8 @@ from pydantic import BaseModel, ConfigDict, ValidationInfo, model_validator
 # 10: resumable per-claim review states, exact reviewer visibility and task/checklist comparison.
 # 11: source-bound cause objects and checkpointed task-contract preservation during generation.
 # 12: chat proposals can refer to a specific finding in a versioned 1–56 report.
-STORED_SCHEMA = 12
+# 13: suggested question answers and explicit unknown clarification state (methodologist workbench).
+STORED_SCHEMA = 13
 
 
 class Contract(BaseModel):

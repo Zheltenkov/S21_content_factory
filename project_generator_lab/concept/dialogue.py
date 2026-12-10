@@ -16,6 +16,7 @@ from ..core import chat
 from ..core.access import current_owner
 from ..core.intents import is_agreement, is_proceed
 from ..core.llm import ModelUnavailable
+from .answer_cards import answer_revision, save_answer
 from .answers import ANSWER, recorded_answers, second_look, unanswered
 from .collaboration import Resolution, basis
 from .input_semantics import input_semantics, program_map, program_position
@@ -31,6 +32,7 @@ from .thread import (
     MessageRequest,
     Proposal,
     ProposedChange,
+    QuestionAnswerRequest,
     Thread,
     ThreadStart,
     api,
@@ -50,7 +52,7 @@ router = APIRouter()
 def view(thread: Thread, latest: Run | None = None) -> dict[str, object]:
     latest = latest or latest_run(thread)
     pending = {p.field for m in thread.messages if m.status == "pending" for p in m.patches}
-    return {**thread.model_dump(), "fields": FIELDS,
+    return {**thread.model_dump(), "fields": FIELDS, "answer_revision": answer_revision(thread),
             "draft_changes": changed_fields(thread, latest),
             "pending_fields": [key for key in FIELDS if key in pending],
             "next_step": next_step(thread, latest), "program_map": program_map(latest.request)}
@@ -145,6 +147,17 @@ async def get_thread(thread_id: UUID) -> dict[str, object]:
     return view(load_thread(thread_id))
 
 
+@router.post("/api/threads/{thread_id}/answers")
+async def answer_question(thread_id: UUID, body: QuestionAnswerRequest) -> dict[str, object]:
+    """Save a typed answer without spending a model call or implicitly approving a stage."""
+    async with lock(str(thread_id)):
+        thread = load_thread(thread_id)
+        run = latest_run(thread)
+        save_answer(thread, run, body)
+        save_thread(thread)
+        return view(thread, run)
+
+
 @router.post("/api/threads/{thread_id}/messages")
 async def post_message(thread_id: UUID, body: MessageRequest) -> dict[str, object]:
     async with lock(str(thread_id)):
@@ -202,6 +215,7 @@ async def post_message(thread_id: UUID, body: MessageRequest) -> dict[str, objec
                 supplied.setdefault(n, str(patch.after))
         after = {**thread.draft.model_dump(), **{p.field: p.after for p in patches}}
         answered = [Resolution(number=n, key=questions[n - 1].key, question=questions[n - 1].question, answer=text,
+                               state=next((a.state for a in reversed(waiting_answers) if a.number == n and a.answer == text), "answered"),
                                basis=basis(after, questions[n - 1].depends_on))
                     for n, text in supplied.items() if 1 <= n <= len(questions) and any(n in p.question_numbers for p in patches)]
         message = Message(role="assistant", text=reply, run_id=latest.id, patches=patches, kind=proposal.kind, answers=answered,

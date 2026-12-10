@@ -2,7 +2,7 @@
 
 import re
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import Field, field_validator, model_validator
@@ -234,6 +234,8 @@ class Question(Contract):
     blocking: bool
     key: str = Field(default="", max_length=120)
     depends_on: list[str] = Field(default_factory=list, max_length=12)
+    # Optional suggested answers are text, never executable field edits or an implicit decision.
+    options: list[Annotated[str, Field(min_length=1, max_length=400)]] = Field(default_factory=list, max_length=4)
 
 
 class TaskWorkload(Contract):

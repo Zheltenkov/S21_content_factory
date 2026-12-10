@@ -137,6 +137,19 @@ class MessageRequest(Contract):
     target_field: EditableField | None = None
 
 
+class QuestionAnswerRequest(Contract):
+    """An explicit answer bound to the exact card and editable brief the person saw."""
+
+    request_id: UUID
+    run_id: UUID
+    number: int = Field(ge=1, le=200)
+    question: str = Field(min_length=1, max_length=12000)
+    key: str = Field(default="", max_length=120)
+    answer: str = Field(min_length=1, max_length=600)
+    unknown: bool = False
+    revision: str = Field(min_length=64, max_length=64)
+
+
 class DecisionRequest(Contract):
     verdict: Literal["apply", "reject", "revert"]
     values: dict[int, Value] = Field(default_factory=dict)

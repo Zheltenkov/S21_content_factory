@@ -591,6 +591,14 @@ function answers(run) {
   }
   return {applied, pending};
 }
+function questionUnknown(run, question) {
+  let state = (run.request.resolved_questions || []).findLast((answer) => answer.question === question.question)?.state;
+  for (const message of S.thread.messages || []) {
+    if (message.run_id !== run.id || message.status === 'rejected') continue;
+    for (const answer of message.answers || []) if (answer.number === question.number) state = answer.state;
+  }
+  return state === 'unknown';
+}
 function questionsBlock(run, questions) {
   const {applied, pending} = answers(run);
   const current = run.id === latest().id;
@@ -599,8 +607,9 @@ function questionsBlock(run, questions) {
       h('div', {class: 'question-head'}, h('span', {class: 'num', text: String(q.number)}),
         h('div', {class: 'question-text'}, h('strong', {text: expandOutcomes(run, q.question)}), h('span', {text: expandOutcomes(run, q.why)})),
         q.important ? h('span', {class: 'tag warn', text: 'Важно'}) : null,
-        applied.has(q.number) ? h('span', {class: 'tag ok', text: 'Отвечено'}) : pending.has(q.number) ? h('span', {class: 'tag info', text: 'Ответ ждёт решения'}) : null),
-      current && !applied.has(q.number) ? h('div', {class: 'actions'}, h('button', {type: 'button', class: 'reply', text: 'Ответить', onClick: () => replyTo(q.number)})) : null)));
+        questionUnknown(run, q) ? h('span', {class: 'tag warn', text: 'Условие открыто'}) : applied.has(q.number) ? h('span', {class: 'tag ok', text: 'Отвечено'}) : pending.has(q.number) ? h('span', {class: 'tag info', text: 'Ответ ждёт решения'}) : null),
+      current && !applied.has(q.number) ? h('div', {class: 'actions'}, h('button', {type: 'button', class: 'reply', text: 'Ответить', onClick: () => replyTo(q.number)})) : null,
+      current && questionUnknown(run, q) ? h('details', {}, h('summary', {text: 'Уточнить открытое условие'}), answerControls(run, q)) : null)));
 }
 /* Вопросы по одному — над полем ввода.
    Методолог жаловался: выдаёт три вопроса, ответил на первый, и за вторым надо листать ленту
@@ -611,6 +620,113 @@ function questionsBlock(run, questions) {
 function unansweredQuestions(run) {
   const {applied, pending} = answers(run);
   return questionsOf(run).filter((q) => !applied.has(q.number) && !pending.has(q.number));
+}
+// Answer drafts are independent of chat prose and scoped to the exact project, run and question.
+const answerDrafts = new Map();
+const answerSending = new Set();
+const answerErrors = new Map();
+function answerDraftKey(run, question) {
+  return `question-answer.${JSON.stringify([S.thread.id, run.id, question.number, question.key || '', question.question])}`;
+}
+function answerDraft(key) { return answerDrafts.get(key) || store.get(key, null) || {mode: '', text: ''}; }
+function keepAnswerDraft(key, value) {
+  if (value === null) answerDrafts.delete(key); else answerDrafts.set(key, value);
+  try {
+    if (value === null) localStorage.removeItem(`${S.ns}.${key}`);
+    else localStorage.setItem(`${S.ns}.${key}`, JSON.stringify(value));
+    return true;
+  } catch { return false; }
+}
+function answerControls(run, question) {
+  const key = answerDraftKey(run, question), saved = answerDraft(key);
+  const originThreadId = S.thread.id, originRevision = S.thread.answer_revision;
+  const options = (question.options || []).filter((item) => typeof item === 'string' && item.trim());
+  const text = h('textarea', {rows: 2, maxlength: 600, class: 'answer-text', value: saved.text || '',
+    'aria-label': 'Свой ответ или пояснение', placeholder: 'Свой ответ или пояснение к варианту'});
+  const error = h('p', {class: 'hint', role: 'alert', text: answerErrors.get(key) || ''});
+  text.readOnly = answerSending.has(key);
+  const state = {...saved, revision: saved.revision || originRevision};
+  const persistence = h('p', {class: 'hint', role: 'status'});
+  const persist = () => {
+    // A changed answer is a new operation; retrying the same answer keeps its idempotency key.
+    state.requestId = globalThis.crypto?.randomUUID?.() || 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => { const n = Math.floor(Math.random() * 16); return (c === 'x' ? n : (n & 3) | 8).toString(16); });
+    const stored = keepAnswerDraft(key, {...state});
+    persistence.textContent = stored ? 'Черновик ответа сохранён в этом браузере.'
+      : 'Браузер не сохранил черновик на диск. Не закрывайте вкладку до отправки ответа.';
+  };
+  const choices = [...options.map((value, i) => [String(i), value]), ['custom', 'Свой ответ'], ['unknown', 'Пока неизвестно']];
+  const radios = choices.map(([value, label]) => h('label', {class: 'answer-option'},
+    h('input', {type: 'radio', name: key, value, checked: state.mode === value, disabled: answerSending.has(key),
+      onChange: () => { state.mode = value; persist(); }}), h('span', {text: label})));
+  text.addEventListener('input', () => { state.text = text.value; if (!state.mode) state.mode = 'custom'; persist(); });
+  const button = h('button', {type: 'button', class: 'button small', text: 'Сохранить ответ', disabled: answerSending.has(key)});
+  button.addEventListener('click', async () => {
+    if (answerSending.has(key)) return;
+    const selected = /^\d+$/.test(state.mode) ? options[Number(state.mode)] : '';
+    const answer = [selected, text.value.trim()].filter(Boolean).join(' — ') || (state.mode === 'unknown' ? 'Пока неизвестно' : '');
+    if (answer.length > 600) { error.textContent = 'Сократите ответ до 600 символов. Длинные уточнения можно отправить в чате.'; return; }
+    if (state.mode !== 'unknown' && !answer) { error.textContent = 'Выберите вариант или напишите ответ.'; return; }
+    const threadId = originThreadId;
+    if (S.thread?.id !== threadId) { error.textContent = 'Проект сменился. Ответ остался в черновике исходного проекта.'; return; }
+    if (!state.requestId) persist();
+    const submitted = JSON.stringify(answerDraft(key));
+    const payload = {request_id: state.requestId, run_id: run.id, number: question.number, question: question.question,
+      key: question.key || '', answer, unknown: state.mode === 'unknown', revision: state.revision};
+    answerSending.add(key); button.disabled = true; text.readOnly = true;
+    radios.forEach((label) => { label.querySelector?.('input')?.setAttribute('disabled', ''); });
+    error.textContent = ''; answerErrors.delete(key);
+    try {
+      const next = await post(`api/threads/${encodeURIComponent(threadId)}/answers`, payload);
+      if (JSON.stringify(answerDraft(key)) === submitted) keepAnswerDraft(key, null);
+      if (S.thread?.id === threadId) { S.thread = next; render(); }
+    } catch (problem) {
+      error.textContent = `${problem.message} Ответ остался в этом окне; его можно отправить повторно.`;
+      answerErrors.set(key, error.textContent);
+    } finally {
+      answerSending.delete(key); button.disabled = false; text.readOnly = false;
+      radios.forEach((label) => { const input = label.querySelector?.('input'); if (input) input.disabled = false; });
+      if (S.thread?.id === threadId) render();
+    }
+  });
+  const stale = state.revision !== originRevision;
+  const reconcile = stale ? h('div', {class: 'answer-reconcile'},
+    h('p', {class: 'hint', text: 'Входные данные изменились после начала ответа. Сверьте ответ с текущими ОР и ограничениями перед отправкой.'}),
+    h('button', {type: 'button', class: 'button small', text: 'Сверено с текущими входами', onClick: () => { state.revision = originRevision; persist(); reconcile.hidden = true; }})) : null;
+  return h('div', {class: 'answer-controls'}, reconcile, h('fieldset', {class: 'answer-options'},
+    h('legend', {text: 'Выберите ответ или напишите свой'}), radios), text,
+    h('div', {class: 'actions'}, button), persistence, error,
+    h('small', {class: 'hint', text: 'Ответ сохраняет уточнение. Согласование и переход к следующему этапу выполняются отдельно.'}));
+}
+function savedDecisions(run) {
+  const found = new Map();
+  for (const answer of run.request.resolved_questions || []) found.set(answer.question, {...answer, status: 'applied'});
+  for (const message of S.thread.messages || []) {
+    if (message.status === 'rejected' || message.run_id !== run.id) continue;
+    for (const answer of message.answers || []) found.set(answer.question, {...answer, status: message.status || 'applied'});
+  }
+  const rows = [...found.values()];
+  if (!rows.length) return null;
+  return h('details', {class: 'saved-decisions'}, h('summary', {text: `Сохранённые уточнения · ${rows.length}`}),
+    rows.map((answer) => h('div', {class: 'decision-row'},
+      h('strong', {text: answer.question}), h('p', {text: answer.answer || 'Условие пока неизвестно.'}),
+      h('span', {class: `tag ${answer.state === 'unknown' ? 'warn' : answer.status === 'pending' ? 'info' : 'ok'}`,
+        text: answer.state === 'unknown' ? 'Неизвестно · условие открыто' : answer.status === 'pending' ? 'Ждёт применения' : 'Сохранено'}))));
+}
+function decisionSummary(run) {
+  const card = run.input_card, consequential = card.claims.filter((claim) => ['unknown', 'conflict', 'proposal'].includes(claim.kind));
+  const received = new Map([...(run.request.resolved_questions || []),
+    ...S.thread.messages.filter((m) => m.run_id === run.id && m.status !== 'rejected').flatMap((m) => m.answers || [])]
+    .map((answer) => [answer.question, answer.state]));
+  const unknown = [...received.values()].filter((state) => state === 'unknown').length;
+  const waiting = unansweredQuestions(run).length;
+  return h('div', {class: 'decision-summary'},
+    h('h3', {text: 'Решения перед подготовкой проекта'}),
+    h('strong', {text: 'Образовательные результаты — проверьте формулировки'}),
+    h('ol', {class: 'decision-outcomes'}, outcomesOf(run.request.brief.outcomes).map((text) => h('li', {text}))),
+    h('p', {class: 'hint', text: `${waiting} ${plural(waiting, 'вопрос', 'вопроса', 'вопросов')} без ответа · ${consequential.length} предложений и условий в исходном разборе${unknown ? ` · неизвестных уточнений: ${unknown}` : ''}`}),
+    consequential.slice(0, 3).map((claim) => h('div', {class: 'claim'}, kindTag(claim.kind), h('span', {text: expandOutcomes(run, claim.text)}))),
+    consequential.length > 3 ? h('p', {class: 'hint', text: `Ещё ${consequential.length - 3} — в полном разборе ниже.`}) : null,
+    savedDecisions(run));
 }
 function askNowBlock(run) {
   const waiting = unansweredQuestions(run);
@@ -624,6 +740,7 @@ function askNowBlock(run) {
       waiting.length > 1 ? h('span', {class: 'hint', text: `ещё ${waiting.length - 1}`}) : null),
     h('strong', {class: 'ask-now-text', text: expandOutcomes(run, q.question)}),
     q.why ? h('span', {class: 'hint', text: expandOutcomes(run, q.why)}) : null,
+    answerControls(run, q),
     waiting.length > 1 ? h('details', {}, h('summary', {text: 'Все вопросы — можно ответить одним сообщением'}),
       waiting.slice(1).map((item) => h('p', {text: `${item.number}. ${expandOutcomes(run, item.question)}`}))) : null);
 }
@@ -660,8 +777,9 @@ function cardMessage(run, v) {
   const questions = questionsOf(run).filter((q) => q.stage === 'входы');
   const current = run.id === latest().id;
   return assistant(`разбор входов · версия ${v}`,
-    h('p', {class: 'prose', text: expandOutcomes(run, card.summary)}),
-    collapsible(`claims-${run.id}`, 'Как я понял входные данные', `${card.claims.length} ${plural(card.claims.length, 'утверждение', 'утверждения', 'утверждений')}`, current, () => [
+    decisionSummary(run),
+    collapsible(`claims-${run.id}`, 'Как я понял входные данные', `${card.claims.length} ${plural(card.claims.length, 'утверждение', 'утверждения', 'утверждений')}`, false, () => [
+      h('p', {class: 'prose', text: expandOutcomes(run, card.summary)}),
       ...Object.entries(AREAS).map(([area, label]) => {
         const claims = card.claims.filter((c) => c.area === area);
         return h('div', {class: 'card-row area'}, h('div', {class: 'area-name', text: label}),
@@ -671,7 +789,8 @@ function cardMessage(run, v) {
     run.input_findings && run.input_findings.length ? collapsible(`inputs-${run.id}`, `Замечания к входам · ${run.input_findings.length}`, 'проверка кодом', false,
       () => run.input_findings.map((f) => h('div', {class: 'card-row finding'}, h('strong', {text: expandOutcomes(run, f.message)}), f.suggestion ? h('p', {text: expandOutcomes(run, f.suggestion)}) : null))) : null,
     offTopicBlock(run, current),
-    questions.length ? questionsBlock(run, questions) : h('p', {class: 'hint', text: 'Вопросов к входам нет.'}));
+    questions.length ? collapsible(`questions-${run.id}`, 'Все вопросы к входам', String(questions.length), false,
+      () => [questionsBlock(run, questions)]) : h('p', {class: 'hint', text: 'Вопросов к входам нет.'}));
 }
 function detailsRows(pairs) {
   return pairs.filter(([, value]) => value && (!Array.isArray(value) || value.length)).map(([label, value]) =>
@@ -1256,6 +1375,37 @@ function renderFooter(run) {
     h('div', {class: 'buttons'}, h('a', {class: 'button', href: `api/runs/${run.id}/export/md`, text: 'Скачать текст'}),
       h('a', {class: 'button', href: `api/runs/${run.id}/export/json`, text: 'JSON'})));
 }
+// Preview is keyed by the actual material, not only message count: applying a patch can keep that count unchanged.
+const projectPreviews = new Map();
+function previewSignature() { return JSON.stringify(S.content || null); }
+function previewTab() {
+  const content = S.content;
+  if (!content?.exists) return [h('div', {class: 'preview-state'}, h('h3', {text: 'Предпросмотр проекта'}),
+    h('p', {text: 'Текст появится здесь, как только будет подготовлена первая часть контента. Замысел и ОР доступны во вкладке «Поля».'}))];
+  const threadId = S.thread.id, contentId = content.id, signature = previewSignature();
+  const key = `${threadId}:${contentId}:${signature}`;
+  let entry = projectPreviews.get(key);
+  if (!entry) {
+    entry = {loading: true, text: '', error: ''}; projectPreviews.set(key, entry);
+    while (projectPreviews.size > 6) projectPreviews.delete(projectPreviews.keys().next().value);
+    fetch(`api/content/${encodeURIComponent(contentId)}/preview`).then(async (response) => {
+      if (!response.ok) throw new Error(`Не удалось загрузить предпросмотр (${response.status}).`);
+      entry.text = await response.text();
+    }).catch((problem) => { entry.error = problem.message; }).finally(() => {
+      entry.loading = false;
+      // A delayed response for another project or older version never replaces the visible preview.
+      if (S.thread?.id === threadId && S.content?.id === contentId && S.tab === 'preview' && previewSignature() === signature) renderPanel();
+    });
+  }
+  const tasks = content.tasks || [], expected = content.handoff?.tasks?.length || 0;
+  const partial = content.busy || tasks.length < expected || !content.frame || !content.theory;
+  return [h('div', {class: 'preview-state'}, h('h3', {text: 'README проекта'}),
+    h('p', {class: 'hint', text: partial ? 'Частичный черновик: показываем только уже подготовленный текст. Он будет обновляться по мере подготовки.' : 'Собранный черновик текущего проекта. Предпросмотр не означает согласование или успешную проверку.'}),
+    h('div', {class: 'actions'}, h('a', {class: 'button small', href: `document?run=${encodeURIComponent(contentId)}&doc=preview&v=7`, target: '_blank', rel: 'noopener', text: 'Открыть с оформлением'}),
+      h('button', {type: 'button', class: 'button small', text: 'Обновить', onClick: () => { projectPreviews.delete(key); renderPanel(); }})),
+    entry.loading ? h('p', {class: 'hint', role: 'status', text: 'Загружаю текущий текст…'}) : entry.error
+      ? h('p', {class: 'hint', role: 'alert', text: entry.error}) : h('pre', {class: 'document-text preview-text', text: entry.text || 'Текст ещё не подготовлен.'}))];
+}
 function renderPanel() {
   const t = S.thread, run = latest();
   if (!t || !run) return;
@@ -1267,7 +1417,7 @@ function renderPanel() {
   document.querySelectorAll('.tabs [data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === S.tab)));
   const body = $('#panelBody');
   const scroll = body.scrollTop;
-  body.replaceChildren(...(S.tab === 'fields' ? fieldsTab(run) : S.tab === 'history' ? historyTab() : contextTab(run)));
+  body.replaceChildren(...(S.tab === 'fields' ? fieldsTab(run) : S.tab === 'history' ? historyTab() : S.tab === 'preview' ? previewTab() : contextTab(run)));
   body.scrollTop = scroll;
   renderFooter(run);
 }
@@ -1334,6 +1484,11 @@ async function init() {
   $('#composerText').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#composer').requestSubmit(); } });
   document.querySelectorAll('.tabs [data-tab]').forEach((b) => b.addEventListener('click', () => { S.tab = b.dataset.tab; S.fieldEdit = null; renderPanel(); }));
   document.querySelectorAll('[data-toggle]').forEach((b) => b.addEventListener('click', () => toggleDrawer(b.dataset.toggle)));
+  $('#previewButton').addEventListener('click', () => {
+    S.tab = 'preview'; S.fieldEdit = null; renderPanel();
+    // A direct preview action opens the existing panel; it never toggles an already open preview shut.
+    if (!$('#app').classList.contains('panel-open')) toggleDrawer('panel');
+  });
   $('#backdrop').addEventListener('click', closeDrawers);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawers(); });
   try {

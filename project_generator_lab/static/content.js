@@ -107,7 +107,7 @@ const Content = (() => {
   }
   function taskFieldButton(task, key, label) {
     return h('button', {type: 'button', class: 'link-button', 'data-task': task.number, 'data-field': key,
-      'aria-label': `Изменить поле «${label}» задания ${task.number}`, text: 'Изменить', disabled: busy(),
+      'aria-label': `Изменить поле «${label}» задания ${task.number}`, text: 'Изменить',
       onClick: () => openTaskField(task, key, label)});
   }
   function openTaskField(task, key, label) {
@@ -118,26 +118,45 @@ const Content = (() => {
     const draftKey = `task-field.${runId}.${task.number}.${key}`;
     const saved = draftValues(draftKey);
     const changed = saved && JSON.stringify(before) !== JSON.stringify(saved.before);
-    const input = h('textarea', {class: 'patch-edit', rows: 6, value: saved?.text ?? initial, 'aria-label': label});
+    const input = h('textarea', {class: 'patch-edit', rows: 12, value: saved?.text ?? initial, 'aria-label': label});
     const problem = h('p', {class: 'hint', role: 'alert'});
-    const submit = h('button', {type: 'button', class: 'button primary small', text: 'Показать правку'});
-    const cancel = h('button', {type: 'button', class: 'button small', text: 'Отмена'});
+    const status = h('p', {class: 'hint', role: 'status'});
+    const submit = h('button', {type: 'button', class: 'button primary small', text: 'Сохранить предложение правки'});
+    const close = h('button', {type: 'button', class: 'button small', text: 'Закрыть и сохранить черновик'});
+    const discard = h('button', {type: 'button', class: 'link-button', text: 'Удалить черновик'});
+    const reconcile = h('input', {type: 'checkbox', 'aria-label': 'Сверил черновик с текущим полем'});
     const dialog = h('dialog', {class: 'task-field-dialog', 'aria-label': `Задание ${task.number} · ${label}`},
       h('h3', {text: `Задание ${task.number} · ${label}`}),
-      changed ? h('div', {class: 'card-row'}, h('strong', {text: 'Поле изменилось. Сверьте сохранённый вариант с текущим текстом.'}),
-        h('pre', {class: 'material-text', text: initial})) : null, input,
+      h('p', {class: 'hint', text: 'Редактируется только это поле. После сохранения предложения можно сравнить и применить правку в чате.'}),
+      h('details', {}, h('summary', {text: 'Текущий текст поля'}), h('pre', {class: 'document-text', text: initial})),
+      changed ? h('div', {class: 'card-row'}, h('strong', {text: 'Поле изменилось после сохранения черновика.'}),
+        h('label', {}, reconcile, 'Я сверил черновик с текущим полем и хочу предложить этот вариант.')) : null, input,
       listed ? h('p', {class: 'hint', text: 'Каждый пункт — с новой строки.'}) : null,
-      problem, h('div', {class: 'actions'}, submit, cancel));
+      status, problem, h('div', {class: 'actions'}, submit, close, discard));
     let requestId = (!changed && saved?.requestId) || crypto.randomUUID();
+    // Saving a local draft is independent of the model and of sending a proposal to the server.
+    const persist = () => {
+      // Keep the original base until the human explicitly reconciles a recovered, stale draft.
+      const values = {before: changed && !reconcile.checked ? saved.before : before, text: input.value, requestId};
+      keepDraft(draftKey, values);
+      status.textContent = JSON.stringify(store.get(draftKey, null)) === JSON.stringify(values)
+        ? 'Черновик сохранён в этом браузере. В проект он ещё не применён.'
+        : 'Черновик доступен только до закрытия вкладки: браузер не разрешил постоянное сохранение.';
+    };
     input.addEventListener('input', () => {
       requestId = crypto.randomUUID();
-      keepDraft(draftKey, {before, text: input.value, requestId});
+      persist();
     });
-    cancel.onclick = () => { keepDraft(draftKey, null); dialog.close(); };
+    close.onclick = () => { persist(); dialog.close(); };
+    discard.onclick = () => { keepDraft(draftKey, null); dialog.close(); };
     dialog.addEventListener('cancel', (event) => { if (submit.disabled) event.preventDefault(); });
     dialog.addEventListener('close', () => dialog.remove(), {once: true});
     submit.onclick = async () => {
-      submit.disabled = true; cancel.disabled = true; input.readOnly = true; problem.textContent = '';
+      persist();
+      if (changed && !reconcile.checked) { problem.textContent = 'Сначала сверьте черновик с текущим текстом и подтвердите выбор.'; return; }
+      if (S.content?.id !== runId) { problem.textContent = 'Открыт другой проект. Черновик сохранён: вернитесь в исходный проект для отправки.'; return; }
+      if (busy()) { problem.textContent = 'Генерация ещё идёт. Можно редактировать и закрыть черновик; отправьте предложение после её завершения.'; return; }
+      submit.disabled = true; close.disabled = true; discard.disabled = true; input.readOnly = true; problem.textContent = '';
       try {
         const value = listed ? input.value.split('\n').map((s) => s.trim()).filter(Boolean) : input.value;
         const state = await post(`api/content/${encodeURIComponent(runId)}/tasks/${task.number}/field-proposal`,
@@ -147,7 +166,7 @@ const Content = (() => {
       } catch (error) {
         problem.textContent = error.message;
         input.focus();
-      } finally { submit.disabled = false; cancel.disabled = false; input.readOnly = false; }
+      } finally { submit.disabled = false; close.disabled = false; discard.disabled = false; input.readOnly = false; }
     };
     document.body.append(dialog); dialog.showModal(); input.focus();
   }
