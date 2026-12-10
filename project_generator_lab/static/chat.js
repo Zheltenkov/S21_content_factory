@@ -798,8 +798,8 @@ function decisionSummary(run) {
     editable ? h('p', {class: 'hint', text: 'Проверьте данные. Карандаш рядом с полем — изменить прямо здесь. Сохранённые правки учтём при следующей подготовке.'}) : null,
     editable ? h('div', {class: 'decision-fields'}, mainFields.filter((key) => key in S.thread.fields).map((key) => fieldNode(key, 'card')))
       : h('ol', {class: 'decision-outcomes'}, outcomesOf(run.request.brief.outcomes).map((text) => h('li', {text}))),
-    editable ? h('details', {}, h('summary', {text: 'Остальные входные данные'}),
-      Object.keys(S.thread.fields).filter((key) => !mainFields.includes(key)).map((key) => fieldNode(key, 'card'))) : null,
+    editable ? collapsible(`brief-extra-${run.id}`, 'Остальные входные данные', null, false,
+      () => Object.keys(S.thread.fields).filter((key) => !mainFields.includes(key)).map((key) => fieldNode(key, 'card'))) : null,
     briefChangeNotice(run),
     h('p', {class: 'hint', text: `${waiting} ${plural(waiting, 'вопрос', 'вопроса', 'вопросов')} без ответа · ${consequential.length} предложений и условий в исходном разборе${unknown ? ` · неизвестных уточнений: ${unknown}` : ''}`}),
     consequential.slice(0, 3).map((claim) => h('div', {class: 'claim'}, kindTag(claim.kind), h('span', {text: expandOutcomes(run, claim.text)}))),
@@ -1340,8 +1340,10 @@ function renderAskNow(run) {
   }}, h('summary', {text: S.fieldEdit ? 'Вопросы свёрнуты, пока вы редактируете поле' : 'Вернуться к вопросам проекта'}), question) : question;
   place.hidden = !node;
   place.replaceChildren(...(node ? [node] : []));
-  if (!node) return;
   const box = $('#composerText');
+  if (!node && /^\s*Вопрос\s+\d+:\s*$/.test(box?.value || '')) { box.value = ''; autoGrow(); }
+  // A free-form reply clears the composer before the request. Do not put the old question back while it is sent.
+  if (!node || S.sending) return;
   const prefill = askNowPrefill(run, box.value);
   if (prefill) { box.value = prefill; autoGrow(); }
 }

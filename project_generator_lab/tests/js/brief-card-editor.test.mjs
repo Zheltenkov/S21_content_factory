@@ -81,3 +81,15 @@ test('next-step footer does not duplicate the question card',()=>{
   const node=js('nextStepMessage(S.runs["run-a"],S.thread.next_step)');
   assert.doesNotMatch(node.textContent,/Ответить на вопрос/);
 });
+
+test('opening an editor in additional inputs keeps the section expanded after rerender',()=>{
+  const {js}=screen();
+  js(`S.thread.fields.student_result='Итоговая сдача';S.thread.draft.student_result='Отчёт'`);
+  let node=js('decisionSummary(S.runs["run-a"])');
+  btn(node,'Остальные входные данные').listeners.click[0]();
+  node=js('decisionSummary(S.runs["run-a"])');
+  node.byTag('button').find(b=>b.getAttribute('aria-label')==='Изменить: Итоговая сдача в карточке').listeners.click[0]();
+  node=js('decisionSummary(S.runs["run-a"])');
+  assert.equal(btn(node,'Остальные входные данные').getAttribute('aria-expanded'),'true');
+  assert.equal(node.byTag('form').length,1);assert.equal(node.byTag('textarea')[0].value,'Отчёт');
+});

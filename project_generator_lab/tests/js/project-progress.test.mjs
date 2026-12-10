@@ -116,3 +116,22 @@ test('preview and questions share reading space without clearing answer drafts',
   folded.open=true;folded.listeners.toggle[0]();
   assert.equal(js('$("#projectSnapshot").open'),false);
 });
+
+test('free-form reply does not repopulate the composer with an obsolete question while sending',()=>{
+  const js=screen();
+  js(`autoGrow=()=>{};$('#composerText').value='';S.sending=true;renderAskNow(latest())`);
+  assert.equal(js('$("#composerText").value'),'');
+  saveAnswer(js,1,'Python знаком, CSV пока нет','answered','pending');
+  js('S.sending=false;renderAskNow(latest())');
+  assert.equal(js('$("#composerText").value'),'Вопрос 2: ');
+  js(`$('#composerText').value='Мой начатый ответ';renderAskNow(latest())`);
+  assert.equal(js('$("#composerText").value'),'Мой начатый ответ');
+});
+
+test('moving to content removes only a bare question template, never a handwritten reply',()=>{
+  const js=screen();
+  js(`autoGrow=()=>{};S.content={id:'run',exists:true};$('#composerText').value='Вопрос 1: ';renderAskNow(latest())`);
+  assert.equal(js('$("#composerText").value'),'');
+  js(`$('#composerText').value='Вопрос 1: моё важное уточнение';renderAskNow(latest())`);
+  assert.equal(js('$("#composerText").value'),'Вопрос 1: моё важное уточнение');
+});
