@@ -89,7 +89,13 @@ def context_digest(draft: ContentDraft, number: int) -> str:
     # Fingerprint exactly what the writer saw, including an approved exemplar and shared material plans.
     return hashed({"payload": task_payload(draft, number), "prompts": draft.prompt_snapshots,
                    "style": draft.style.model_dump() if draft.style else None,
-                   "generation": draft.handoff.generation.model_dump()})
+                   "generation": draft.handoff.generation.model_dump(), "requirements": requirements(draft, number),
+                   "contract_check_policy": "2", "materials": material_status(draft)})
+
+
+def material_status(draft: ContentDraft) -> list[dict[str, object]]:
+    """A planned filename is not evidence that a supporting file has already been generated."""
+    return [{"path": m.path, "status": m.status, "content_available": bool(m.content)} for m in draft.materials]
 
 
 def base_digest(draft: ContentDraft, number: int) -> str:
@@ -145,7 +151,10 @@ async def prepare(draft_id: str, number: int, writer: Writer) -> tuple[CorpusTas
         assert candidate is not None
         payload: dict[str, object] = {"requirements": agreed, "task": task_fields(candidate),
                    "contract": task_contract(seen, number).model_dump(),
-                   "phase": phase, "prior_check": audit.first.model_dump() if audit.first else None}
+                   "materials": material_status(seen),
+                   "phase": phase,
+                   # The repair needs prior findings; the postcheck independently checks the full contract.
+                   "prior_check": audit.first.model_dump() if phase == "repair" and audit.first else None}
         if phase == "repair":
             payload["task"] = audit.initial.model_dump()
             payload["allowed_fields"] = sorted(REPAIR_FIELDS)

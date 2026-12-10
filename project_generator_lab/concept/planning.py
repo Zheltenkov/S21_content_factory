@@ -41,7 +41,7 @@ from .workload import check as workload_check
 from .workload import overflow
 
 PROMPTS = Path(__file__).parent / "prompts"
-PROMPT_VERSION = "1.2"
+PROMPT_VERSION = "1.3"
 # Rule sets are frozen per run like prompts: a resumed run keeps the rules it started with.
 RULES = Path(__file__).parent / "config"
 RULE_FILES = {"program_rules": "program_rules.md", "platform": "platform.md"}
@@ -392,13 +392,13 @@ async def prepare(run: Run, save: Callable[[Run], None], client: ModelClient, re
             run.input_card = card
             run.input_attempts.append(card.model_copy(deep=True))
             issues = check_input_card(card, run.request, run.evidence)
-            repairable = [f for f in issues if f.rule_id in {"integrity", "outcomes"}]
+            repairable = [f for f in issues if f.rule_id in {"integrity", "outcomes", "answer_choices"}]
             if repairable:
                 # One bounded repair of the output contract; never invent answers to unknown inputs.
                 run.events.append(Event(stage="context", status="done", message="Первый разбор сохранён; исправляем неточные ссылки и полноту карточки.", **metrics.__dict__))
                 save(run)
                 event("running", "Одна повторная попытка уточнения ссылок карточки.")
-                card, metrics = await client.generate(InputCard, run.prompt_snapshots["interpreter"], json.dumps(with_extra(payload, previous_card=card.model_dump(), repair_errors=[f.model_dump() for f in repairable], repair_instruction="Исправь только перечисленные ошибки ссылок и покрытия. IDs бери буквально из evidence, без wildcard. Сохрани неизвестные условия, вопросы и противоречия; не выдумывай ответы."), ensure_ascii=False))
+                card, metrics = await client.generate(InputCard, run.prompt_snapshots["interpreter"], json.dumps(with_extra(payload, previous_card=card.model_dump(), repair_errors=[f.model_dump() for f in repairable], repair_instruction="Исправь только перечисленные ошибки ссылок, покрытия и вариантов ответа. IDs бери буквально из evidence, без wildcard. Сохрани неизвестные условия, вопросы и противоречия; не выдумывай ответы и не выбирай вариант за человека."), ensure_ascii=False))
                 run.input_card = card
                 run.input_attempts.append(card.model_copy(deep=True))
                 issues = check_input_card(card, run.request, run.evidence)

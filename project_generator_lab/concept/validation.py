@@ -4,6 +4,7 @@ import hashlib
 import json
 
 from . import skills
+from .answer_choices import choice_issues
 from .input_semantics import program_map
 from .models import (
     PRESENTATION,
@@ -75,7 +76,7 @@ def check_sources(request: StartRequest, evidence: list[Evidence], registry: lis
 
 
 def check_input_card(card: InputCard, request: StartRequest, evidence: list[Evidence]) -> list[Finding]:
-    findings = []
+    findings = choice_issues(card.questions)
     allowed = {e.id for e in evidence}
     if {claim.area for claim in card.claims} != AREAS:
         findings.append(system_finding("В карточке раскрыты не все разделы входных данных", "Повторите разбор: нужны ОР, аудитория, ограничения, программа и материалы."))

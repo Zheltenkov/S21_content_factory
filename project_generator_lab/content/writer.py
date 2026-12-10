@@ -72,7 +72,7 @@ T = TypeVar("T", bound=BaseModel)
 # as large as the hours of its tasks (prompts/material.md), and the critic checks it (prompts/critic.md). A draft
 # begun before is written as its frozen prompts say.
 # 0.12: new drafts give the task writer an explicit approved contract; legacy requests stay frozen.
-CONTENT_VERSION = "0.14"
+CONTENT_VERSION = "0.15"
 # Reject an oversized dependency set before spending a model call; never silently clip its contents.
 MAX_MATERIAL_CONTEXT_CHARS = 240_000
 PROMPTS = PromptStore(Path(__file__).parent / "prompts")

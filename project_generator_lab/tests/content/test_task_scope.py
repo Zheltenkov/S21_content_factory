@@ -31,7 +31,7 @@ def test_the_writer_of_a_task_is_told_to_measure_the_work_by_the_hours():
     assert "по его часам (tasks[].hours)" in PROMPTS.text("material")
     critic = PROMPTS.text("critic")
     assert "13. Объём по часам" in critic and critic.index("12. Подача теории") < critic.index("13. Объём по часам")
-    assert writer.CONTENT_VERSION == "0.14"
+    assert writer.CONTENT_VERSION == "0.15"
 
 
 def test_a_task_is_written_seeing_the_hours_of_the_others_and_a_material_those_of_its_tasks():

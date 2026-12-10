@@ -483,7 +483,7 @@ def test_the_rule_for_the_writer_says_when_the_reference_goes_to_the_peer():
     # The rule of the points for the peer and what stands under it, up to the next field.
     rule = "\n".join([lines[start], *(line for line in lines[start + 1:next(i for i in range(start + 1, len(lines)) if lines[i].startswith("- "))])])
     assert "Если у задания один верный результат" in rule and "Если верных решений много, эталон не пиши" in rule
-    assert "Без эталонных ответов" not in rule and CONTENT_VERSION == "0.14"
+    assert "Без эталонных ответов" not in rule and CONTENT_VERSION == "0.15"
     # What the learner reads stays free of reference values — but for the examples, which show the form of a result.
     expected = next(line for line in lines if line.startswith("- expected"))
     assert "Без эталонных значений: значения показывают только examples" in expected

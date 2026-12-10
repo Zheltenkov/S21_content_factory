@@ -59,6 +59,15 @@ def task_contract(draft: ContentDraft, number: int) -> TaskContract:
     )
 
 
+def source_text(value: object) -> str:
+    """Readable, deterministic sources: preserve real newlines instead of Python repr escapes."""
+    if isinstance(value, dict):
+        return "\n\n".join(f"{key}:\n{source_text(item)}" for key, item in sorted(value.items()))
+    if isinstance(value, list):
+        return "\n\n".join(f"{index}. {source_text(item)}" for index, item in enumerate(value, 1))
+    return str(value)
+
+
 def requirements(draft: ContentDraft, number: int) -> dict[str, str]:
     """Entire original fields retain success requirements AND allowed negative branches together."""
     contract = task_contract(draft, number)
@@ -73,7 +82,7 @@ def requirements(draft: ContentDraft, number: int) -> dict[str, str]:
                 "prerequisites", "later_use", "out_of_scope", "skills", "review_notes", "rules"):
         value = getattr(draft.handoff, key, None)
         if value not in (None, "", [], {}):
-            values[f"project:{key}"] = str(value)
+            values[f"project:{key}"] = source_text(value)
     for index, source in enumerate(draft.handoff.sources):
         if source.role in {"requirement", "customer"} and source.text:
             values[f"source:{index}:{source.name}"] = source.text

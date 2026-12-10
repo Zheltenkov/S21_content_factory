@@ -359,7 +359,7 @@ def prepared(asked: StartRequest, designed: Concept, version: str | None = None)
 def test_a_preparation_tells_the_designer_the_skills_and_keeps_what_code_divided():
     designed = concept(task({"Git": 3, "Python": 3}, hours=2), task({"Python": 5, "Kotlin": 1}, hours=2))
     run, client = prepared(request(STATED), designed)
-    assert run.prompt_version == PROMPT_VERSION == "1.2"
+    assert run.prompt_version == PROMPT_VERSION == "1.3"
     # The designer and the reviewer get the names as code compares them and the plan's shares for the main part. The
     # bonus part is not given: the form allows no bonus tasks. The interpreter's rules do not speak of skills weights.
     assert [name for name, _, payload in client.calls if "project_skills" in payload["computed_state"]] == ["Concept", "GroundedReview"]
