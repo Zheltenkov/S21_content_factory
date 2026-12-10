@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from ..core import chat
 from .answers import open_questions
+from .collaboration import effective_resolutions
 from .models import Run, StartRequest
 from .patches import apply_patches
 from .thread import FIELDS, Message, Thread, api, readable
@@ -161,7 +162,7 @@ async def start_version(thread: Thread, latest: Run, auto_continue: bool = False
         request = StartRequest(request_id=uuid4(), brief=thread.draft, curriculum=latest.request.curriculum,
                                selected_row_id=latest.request.selected_row_id, materials=latest.request.materials,
                                parent_run_id=UUID(latest.id),
-                               resolved_questions=[*(a for a in latest.request.resolved_questions if not a.message_id),
+                               resolved_questions=[*(a for a in effective_resolutions(latest) if not a.message_id),
                                                    *(a for m in thread.messages if m.status == "applied" for a in m.answers)][-200:])
     except ValidationError as error:
         raise HTTPException(422, readable(error)) from error

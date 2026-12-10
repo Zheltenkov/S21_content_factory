@@ -7,6 +7,7 @@ another one, only this file and one configure() call in app.py change.
 from uuid import UUID
 
 from .concept import runs
+from .concept.collaboration import effective_resolutions
 from .concept.input_semantics import program_map
 from .concept.models import Run, considered
 from .concept.skills import gaps as skill_gaps
@@ -178,7 +179,9 @@ def handoff(run_id: str) -> ConceptHandoff:
                            workload=TaskHours(**t.workload.model_dump()) if t.workload else None)
                for i, t in enumerate(concept.tasks, 1)],
         decisions=[f"{KINDS.get(d.kind, d.kind)}: {d.title} — {d.explanation}" for d in concept.decisions],
-        open_questions=[q.question + (f" ({q.why})" if q.why else "") for q in concept.questions],
+        open_questions=list(dict.fromkeys(
+            [q.question + (f" ({q.why})" if q.why else "") for q in concept.questions]
+            + [f"Пока неизвестно: {a.question}" for a in effective_resolutions(run) if a.state == "unknown"])),
         review_notes=review_notes(run), sources=sources(run),
         rules={name: run.prompt_snapshots[name] for name in RULES if name in run.prompt_snapshots},
         freshness=[f"{x.topic}: {x.finding}" + (f" Что сделать: {x.suggestion}" if x.suggestion else "")

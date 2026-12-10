@@ -2,15 +2,16 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {page} from './page.mjs';
 
-test('only multiple choice and unknown stay in the card; free answer uses the chat', () => {
+test('three substantive choices stay in the card; unknown is a skipped status, not a choice', () => {
   const js = page();
   js(`S.thread={id:'t', answer_revision:'base'}; post=()=>{throw new Error('must not submit')};`);
-  const node = js('answerControls')({id: 'r'}, {number: 1, question: 'Какую среду используем?', options: ['Локальную', 'Облачную']});
+  const node = js('answerControls')({id: 'r'}, {number: 1, question: 'Какую среду используем?', options: ['Локальную. Участник настраивает её сам.', 'Облачную. Доступ выдаёт организатор.', 'Готовый образ. Участник запускает его локально.']});
   const inputs = node.byTag('input');
   assert.equal(inputs.length, 3);
   assert.ok(inputs.every((input) => input.getAttribute('type') === 'radio' && !input.checked));
   assert.equal(node.byTag('textarea').length, 0);
   assert.doesNotMatch(node.textContent, /Свой ответ/);
+  assert.ok(!inputs.some((input) => input.value === 'unknown'));
   assert.match(node.textContent, /нижнем поле чата/);
   assert.match(node.byTag('legend')[0].textContent, /один вариант/);
 });

@@ -583,15 +583,29 @@ function questionsOf(run) {
 }
 function answers(run) {
   const applied = new Set(), pending = new Set();
-  for (const message of S.thread.messages) {
+  for (const message of S.thread.messages || []) {
     if (message.run_id !== run.id) continue;
     const target = message.status === 'applied' ? applied : message.status === 'pending' ? pending : null;
     if (target) for (const patch of message.patches) for (const n of patch.question_numbers) target.add(n);
     if (message.status !== 'rejected') for (const answer of message.answers || []) (target || applied).add(answer.number);
   }
+  for (const answer of skippedAnswers(run)) applied.add(answer.number);
   return {applied, pending};
 }
+function skippedAnswers(run) {
+  // A saved stage transition establishes unknown; viewing a question or an unsubmitted draft does not.
+  const received = new Set();
+  for (const message of S.thread.messages || []) {
+    if (message.run_id !== run.id || message.status === 'rejected') continue;
+    for (const answer of message.answers || []) received.add(answer.number);
+    for (const patch of message.patches || []) for (const number of patch.question_numbers || []) received.add(number);
+  }
+  return questionsOf(run).filter((q) => !received.has(q.number) && (q.stage === 'входы' ? run.input_approved_at : run.approved_at))
+    .map((q) => ({number: q.number, question: q.question, state: 'unknown',
+      answer: 'Пока неизвестно: ответ не указан при переходе к следующему этапу.', status: 'applied'}));
+}
 function questionUnknown(run, question) {
+  if (skippedAnswers(run).some((answer) => answer.number === question.number)) return true;
   let state = (run.request.resolved_questions || []).findLast((answer) => answer.question === question.question)?.state;
   for (const message of S.thread.messages || []) {
     if (message.run_id !== run.id || message.status === 'rejected') continue;
@@ -607,7 +621,7 @@ function questionsBlock(run, questions) {
       h('div', {class: 'question-head'}, h('span', {class: 'num', text: String(q.number)}),
         h('div', {class: 'question-text'}, h('strong', {text: expandOutcomes(run, q.question)}), h('span', {text: expandOutcomes(run, q.why)})),
         q.important ? h('span', {class: 'tag warn', text: 'Важно'}) : null,
-        questionUnknown(run, q) ? h('span', {class: 'tag warn', text: 'Условие открыто'}) : applied.has(q.number) ? h('span', {class: 'tag ok', text: 'Отвечено'}) : pending.has(q.number) ? h('span', {class: 'tag info', text: 'Ответ ждёт решения'}) : null),
+        questionUnknown(run, q) ? h('span', {class: 'tag warn', text: 'Пока неизвестно'}) : applied.has(q.number) ? h('span', {class: 'tag ok', text: 'Отвечено'}) : pending.has(q.number) ? h('span', {class: 'tag info', text: 'Ответ ждёт решения'}) : null),
       current && !applied.has(q.number) ? h('div', {class: 'actions'}, h('button', {type: 'button', class: 'reply', text: 'Ответить', onClick: () => replyTo(q.number)})) : null,
       current && questionUnknown(run, q) ? h('details', {}, h('summary', {text: 'Уточнить открытое условие'}), answerControls(run, q)) : null)));
 }
@@ -640,7 +654,9 @@ function keepAnswerDraft(key, value) {
 function answerControls(run, question) {
   const key = answerDraftKey(run, question), saved = answerDraft(key);
   const originThreadId = S.thread.id, originRevision = S.thread.answer_revision;
-  const options = (question.options || []).filter((item) => typeof item === 'string' && item.trim());
+  const options = (question.options || []).map((text, index) => ({text, id: String(index)}))
+    .filter((item) => typeof item.text === 'string' && item.text.trim()
+      && !/^(свой ответ|другое|пока неизвестно|пропустить)$/i.test(item.text.trim())).slice(0, 3);
   const error = h('p', {class: 'hint', role: 'alert', text: answerErrors.get(key) || ''});
   const state = {...saved, revision: saved.revision || originRevision};
   const persistence = h('p', {class: 'hint', role: 'status'});
@@ -651,15 +667,19 @@ function answerControls(run, question) {
     persistence.textContent = stored ? 'Черновик ответа сохранён в этом браузере.'
       : 'Браузер не сохранил черновик на диск. Не закрывайте вкладку до отправки ответа.';
   };
-  const choices = [...options.map((value, i) => [String(i), value]), ['unknown', 'Пока неизвестно']];
+  const choices = options.map((item) => [item.id, item.text]);
   const inputs = [];
   const radios = choices.map(([value, label]) => {
     const input = h('input', {type: 'radio', name: key, value, checked: state.mode === value, disabled: answerSending.has(key),
-      onChange: () => { state.mode = value; persist(); }});
+      onChange: () => { state.mode = value; persist(); clearChoice.hidden = false; }});
     inputs.push(input);
     return h('label', {class: 'answer-option'}, input, h('span', {text: label}));
   });
   const button = h('button', {type: 'button', class: 'button primary small', text: 'Сохранить ответ', disabled: answerSending.has(key)});
+  const clearChoice = h('button', {type: 'button', class: 'link-button', text: 'Снять выбор',
+    hidden: !/^\d+$/.test(state.mode), disabled: answerSending.has(key), onClick: () => {
+      state.mode = ''; inputs.forEach((input) => { input.checked = false; }); persist(); clearChoice.hidden = true;
+    }});
   // Older versions allowed a second text box. Preserve that draft and move it only on the person's explicit action.
   const recovery = state.text?.trim() ? h('div', {class: 'answer-reconcile'},
     h('p', {class: 'hint', text: 'Ранее набранный ответ сохранён. Его можно скопировать в нижнее поле без отправки.'}),
@@ -676,17 +696,17 @@ function answerControls(run, question) {
     }})) : null;
   button.addEventListener('click', async () => {
     if (answerSending.has(key)) return;
-    const selected = /^\d+$/.test(state.mode) ? options[Number(state.mode)] : '';
-    const answer = selected || (state.mode === 'unknown' ? 'Пока неизвестно' : '');
+    const selected = options.find((item) => item.id === state.mode)?.text || '';
+    const answer = selected || '';
     if (answer.length > 600) { error.textContent = 'Сократите ответ до 600 символов. Длинные уточнения можно отправить в чате.'; return; }
-    if (state.mode !== 'unknown' && !answer) { error.textContent = 'Выберите вариант или напишите ответ в нижнем поле чата.'; return; }
+    if (!answer) { error.textContent = 'Выберите вариант или напишите ответ в нижнем поле чата. Можно продолжить без ответа — условие останется неизвестным.'; return; }
     const threadId = originThreadId;
     if (S.thread?.id !== threadId) { error.textContent = 'Проект сменился. Ответ остался в черновике исходного проекта.'; return; }
     if (!state.requestId) persist();
     const submitted = JSON.stringify(answerDraft(key));
     const payload = {request_id: state.requestId, run_id: run.id, number: question.number, question: question.question,
-      key: question.key || '', answer, unknown: state.mode === 'unknown', revision: state.revision};
-    answerSending.add(key); button.disabled = true;
+      key: question.key || '', answer, unknown: false, revision: state.revision};
+    answerSending.add(key); button.disabled = true; clearChoice.disabled = true;
     inputs.forEach((input) => { input.disabled = true; });
     error.textContent = ''; answerErrors.delete(key);
     try {
@@ -697,7 +717,7 @@ function answerControls(run, question) {
       error.textContent = `${problem.message} Ответ остался в этом окне; его можно отправить повторно.`;
       answerErrors.set(key, error.textContent);
     } finally {
-      answerSending.delete(key); button.disabled = false;
+      answerSending.delete(key); button.disabled = false; clearChoice.disabled = false;
       inputs.forEach((input) => { input.disabled = false; });
       if (S.thread?.id === threadId) render();
     }
@@ -706,15 +726,16 @@ function answerControls(run, question) {
   const reconcile = stale ? h('div', {class: 'answer-reconcile'},
     h('p', {class: 'hint', text: 'Входные данные изменились после начала ответа. Сверьте ответ с текущими ОР и ограничениями перед отправкой.'}),
     h('button', {type: 'button', class: 'button small', text: 'Сверено с текущими входами', onClick: () => { state.revision = originRevision; persist(); reconcile.hidden = true; }})) : null;
-  return h('div', {class: 'answer-controls'}, reconcile, h('fieldset', {class: 'answer-options'},
-    h('legend', {text: 'Выберите один вариант'}), radios),
+  return h('div', {class: 'answer-controls'}, reconcile, options.length ? h('fieldset', {class: 'answer-options'},
+    h('legend', {text: 'Выберите один вариант'}), radios) : null,
     recovery, h('small', {class: 'hint', text: 'Свободный ответ или дополнение напишите в нижнем поле чата.'}),
-    h('div', {class: 'actions'}, button), persistence, error,
-    h('small', {class: 'hint', text: 'Ответ сохраняет уточнение. Согласование и переход к следующему этапу выполняются отдельно.'}));
+    options.length ? h('div', {class: 'actions'}, button, clearChoice) : null, persistence, error,
+    h('small', {class: 'hint', text: 'Если перейти дальше без ответа, сохраним «Пока неизвестно». Сохранение варианта не запускает следующий этап.'}));
 }
 function savedDecisions(run) {
   const found = new Map();
   for (const answer of run.request.resolved_questions || []) found.set(answer.question, {...answer, status: 'applied'});
+  for (const answer of skippedAnswers(run)) found.set(answer.question, answer);
   for (const message of S.thread.messages || []) {
     if (message.status === 'rejected' || message.run_id !== run.id) continue;
     for (const answer of message.answers || []) found.set(answer.question, {...answer, status: message.status || 'applied'});
@@ -729,7 +750,7 @@ function savedDecisions(run) {
 }
 function decisionSummary(run) {
   const card = run.input_card, consequential = card.claims.filter((claim) => ['unknown', 'conflict', 'proposal'].includes(claim.kind));
-  const received = new Map([...(run.request.resolved_questions || []),
+  const received = new Map([...(run.request.resolved_questions || []), ...skippedAnswers(run),
     ...S.thread.messages.filter((m) => m.run_id === run.id && m.status !== 'rejected').flatMap((m) => m.answers || [])]
     .map((answer) => [answer.question, answer.state]));
   const unknown = [...received.values()].filter((state) => state === 'unknown').length;
@@ -1283,7 +1304,22 @@ function decide(message, verdict, values) {
 }
 function waiting(label, note) { S.sending = true; S.pendingText = label; S.pendingNote = note; render(true); }
 function done() { S.sending = false; S.pendingText = ''; S.pendingNote = ''; }
+function canAdvanceQuestions(run) {
+  if (!run || !['input_review', 'review'].includes(run.status)) return true;
+  const box = $('#composerText'), text = (box.value || '').trim();
+  const written = text && !/^Вопрос\s+\d+:\s*$/i.test(text);
+  const selected = unansweredQuestions(run).some((q) => {
+    const draft = answerDraft(answerDraftKey(run, q));
+    return /^\d+$/.test(draft.mode) || Boolean(draft.text?.trim());
+  });
+  if (!written && !selected) return true;
+  notifyConv(written ? 'Внизу есть неотправленный ответ. Отправьте его перед переходом, чтобы мы его учли.'
+    : 'Есть выбранный, но несохранённый ответ. Сохраните его перед переходом.');
+  if (written) box.focus();
+  return false;
+}
 async function approveAndSample(run) {
+  if (!canAdvanceQuestions(run)) return;
   const threadId = S.thread.id, runId = run.id;
   waiting('Согласовать и подготовить первое задание', 'Фиксирую замысел, затем запускаю образец…');
   return act(async () => {
@@ -1313,6 +1349,7 @@ async function approveAndSample(run) {
   });
 }
 function advance(action, label) {
+  if (['confirm_inputs', 'keep_hours', 'new_version', 'apply_and_continue', 'approve'].includes(action) && !canAdvanceQuestions(latest())) return;
   // Shown at once as the methodologist's reply; the server stores the same words in the history.
   waiting(label, 'Запускаю…');
   return act(async () => {

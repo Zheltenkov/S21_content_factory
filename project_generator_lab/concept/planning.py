@@ -9,7 +9,7 @@ from typing import Literal
 
 from ..core.llm import ModelClient
 from . import skills
-from .collaboration import resolved
+from .collaboration import effective_resolutions, resolved
 from .input_semantics import input_semantics, program_map, program_position
 from .models import (
     Concept,
@@ -122,7 +122,7 @@ def context_payload(run: Run) -> dict[str, object]:
         # Skills and tools too: what the participant has already used is read from them (since 0.9).
         curriculum = [map_row(r) for r in request.curriculum.rows]
     payload: dict[str, object] = {
-        "resolved_questions": [a.model_dump() for a in request.resolved_questions],
+        "resolved_questions": [a.model_dump() for a in effective_resolutions(run)],
         "source_policy": request.brief.curriculum_policy,
         "brief": request.brief.for_concept(), "selected_row_id": request.selected_row_id,
         "input_semantics": input_semantics(request),
@@ -453,7 +453,7 @@ async def prepare(run: Run, save: Callable[[Run], None], client: ModelClient, re
                 for task in concept.tasks:
                     task.skills = {}
             concept.questions = [q for q in concept.questions if not resolved(q.question, q.key, run.request.brief.model_dump(),
-                                                                             run.request.resolved_questions)]
+                                                                             effective_resolutions(run))]
             run.concept = concept
             if run.baseline_concept:
                 from .models import RevisionChange

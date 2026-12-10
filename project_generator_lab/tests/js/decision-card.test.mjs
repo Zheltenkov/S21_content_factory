@@ -65,7 +65,7 @@ test('explicit save sends bound deterministic answer and never starts a generati
   assert.match(calls[0].body.request_id,/^[0-9a-f-]{36}$/);
 });
 
-test('failed answer keeps draft and retry id, unknown remains explicitly unknown', async () => {
+test('failed choice keeps draft and retry id without inventing an unknown answer', async () => {
   const js=setup();
   js('globalThis.calls=[]; post=async (url,body)=>{calls.push(body); throw new Error("Нет связи")};');
   let node=controls(js); node.byTag('input').at(-1).listeners.change[0]();
@@ -73,8 +73,8 @@ test('failed answer keeps draft and retry id, unknown remains explicitly unknown
   assert.match(node.textContent,/Ответ остался в этом окне/);
   node=controls(js); await click(node.byTag('button')[0]);
   assert.equal(js('calls[0].request_id'),js('calls[1].request_id'));
-  assert.equal(js('calls[1].unknown'),true);
-  assert.equal(js('calls[1].answer'),'Пока неизвестно');
+  assert.equal(js('calls[1].unknown'),false);
+  assert.equal(js('calls[1].answer'),'Нет доступа');
   js(`S.thread.messages=[{run_id:'run-a',status:'applied',answers:[{question:'Доступ?',answer:'Пока неизвестно:',state:'unknown'}]}]`);
   assert.match(js('savedDecisions')(run(js)).textContent,/условие открыто/);
 });
@@ -119,7 +119,7 @@ test('unknown resolution is not labelled answered and can be clarified again', (
   const js=setup();
   js(`S.thread.messages=[{run_id:'run-a',status:'applied',patches:[],answers:[{number:1,question:'Какой доступ к сети?',answer:'Пока неизвестно',state:'unknown'}]}];`);
   const node=js('questionsBlock')(run(js),js('questionsOf')(run(js)));
-  assert.match(node.textContent,/Условие открыто/);
+  assert.match(node.textContent,/Пока неизвестно/);
   assert.match(node.textContent,/Уточнить открытое условие/);
   assert.doesNotMatch(node.textContent,/Отвечено/);
 });
