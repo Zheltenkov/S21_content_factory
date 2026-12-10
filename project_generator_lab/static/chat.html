@@ -5,10 +5,10 @@
   <title>Подготовка проекта · Школа 21</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="static/css/fonts.css">
-  <link rel="stylesheet" href="static/chat.css?v=20261210-metodolog-06">
-  <script src="static/chat-review.js?v=20261210-metodolog-06" defer></script>
-  <script src="static/content.js?v=20261210-metodolog-06" defer></script>
-  <script src="static/chat.js?v=20261210-metodolog-06" defer></script>
+  <link rel="stylesheet" href="static/chat.css?v=20261210-metodolog-07">
+  <script src="static/chat-review.js?v=20261210-metodolog-07" defer></script>
+  <script src="static/content.js?v=20261210-metodolog-07" defer></script>
+  <script src="static/chat.js?v=20261210-metodolog-07" defer></script>
 </head>
 <body>
 <div class="app intake-mode" id="app">
@@ -132,11 +132,13 @@
       <nav class="journey" aria-label="Путь подготовки проекта">
         <ol class="stepper" id="stepper" aria-label="Этапы подготовки"></ol>
         <div class="journey-status">
+          <strong id="journeyGoal" class="journey-goal"></strong>
           <span id="journeyStatus" role="status" aria-live="polite"></span>
           <span id="journeyCount"></span>
           <button type="button" class="link-button" id="readyParts" hidden>Посмотреть готовые части</button>
         </div>
       </nav>
+      <details id="projectSnapshot" class="project-snapshot"><summary>Какой проект собираем</summary></details>
       <div class="messages" id="messages" aria-live="polite"><div class="column" id="messageColumn"></div></div>
       <div class="composer-wrap">
         <div class="notice conv-notice" id="convNotice" role="alert" hidden></div>

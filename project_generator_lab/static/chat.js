@@ -712,7 +712,14 @@ function answerControls(run, question) {
     try {
       const next = await post(`api/threads/${encodeURIComponent(threadId)}/answers`, payload);
       if (JSON.stringify(answerDraft(key)) === submitted) keepAnswerDraft(key, state.text?.trim() ? {...state, mode: '', requestId: null} : null);
-      if (S.thread?.id === threadId) { S.thread = next; render(); }
+      if (S.thread?.id === threadId) {
+        S.thread = next;
+        if (S.questionEdit?.run === run.id && S.questionEdit?.number === question.number) S.questionEdit = null;
+        const box = $('#composerText');
+        // Only the automatic number is cleared. A human's unfinished message stays intact.
+        if ((box?.value || '').trim() === `Вопрос ${question.number}:`) box.value = '';
+        render();
+      }
     } catch (problem) {
       error.textContent = `${problem.message} Ответ остался в этом окне; его можно отправить повторно.`;
       answerErrors.set(key, error.textContent);
@@ -732,7 +739,8 @@ function answerControls(run, question) {
     options.length ? h('div', {class: 'actions'}, button, clearChoice) : null, persistence, error,
     h('small', {class: 'hint', text: 'Если перейти дальше без ответа, сохраним «Пока неизвестно». Сохранение варианта не запускает следующий этап.'}));
 }
-function savedDecisions(run) {
+// Read saved decisions only: selected options and unsent chat prose are not accepted requirements.
+function decisionRecords(run) {
   const found = new Map();
   for (const answer of run.request.resolved_questions || []) found.set(answer.question, {...answer, status: 'applied'});
   for (const answer of skippedAnswers(run)) found.set(answer.question, answer);
@@ -740,13 +748,41 @@ function savedDecisions(run) {
     if (message.status === 'rejected' || message.run_id !== run.id) continue;
     for (const answer of message.answers || []) found.set(answer.question, {...answer, status: message.status || 'applied'});
   }
-  const rows = [...found.values()];
+  return [...found.values()];
+}
+function startQuestionEdit(run, question) {
+  if (run.id !== latest()?.id || !['input_review', 'review'].includes(run.status) || S.sending || Content.active()) return;
+  S.questionEdit = {thread: S.thread.id, run: run.id, number: question.number, revision: S.thread.answer_revision};
+  S.fieldEdit = null; // Inline field drafts are already persisted; keep one active decision on screen.
+  const snapshot = $('#projectSnapshot');
+  if (snapshot) snapshot.open = false;
+  const box = $('#composerText');
+  if (/^\s*Вопрос\s+\d+:\s*$/.test(box.value || '')) box.value = `Вопрос ${question.number}: `;
+  render();
+}
+function editingQuestion(run) {
+  const edit = S.questionEdit;
+  return edit && edit.thread === S.thread.id && edit.run === run.id && edit.revision === S.thread.answer_revision
+    && ['input_review', 'review'].includes(run.status) && !Content.active()
+    ? questionsOf(run).find((q) => q.number === edit.number) : null;
+}
+function decisionEditButton(run, answer) {
+  const question = questionsOf(run).find((q) => q.question === answer.question);
+  return question && run.id === latest()?.id && ['input_review', 'review'].includes(run.status)
+    && answer.status !== 'pending' && !Content.active()
+    ? h('button', {type: 'button', class: 'button small', text: 'Изменить ответ', disabled: S.sending,
+      onClick: () => startQuestionEdit(run, question)}) : null;
+}
+function savedDecisions(run) {
+  const rows = decisionRecords(run);
   if (!rows.length) return null;
   return h('details', {class: 'saved-decisions'}, h('summary', {text: `Сохранённые уточнения · ${rows.length}`}),
-    rows.map((answer) => h('div', {class: 'decision-row'},
-      h('strong', {text: answer.question}), h('p', {text: answer.answer || 'Условие пока неизвестно.'}),
+    rows.map((answer) => h('details', {class: 'decision-row'},
+      h('summary', {}, h('span', {text: answer.question}),
       h('span', {class: `tag ${answer.state === 'unknown' ? 'warn' : answer.status === 'pending' ? 'info' : 'ok'}`,
-        text: answer.state === 'unknown' ? 'Неизвестно · условие открыто' : answer.status === 'pending' ? 'Ждёт применения' : 'Сохранено'}))));
+        text: answer.state === 'unknown' ? 'Неизвестно · условие открыто' : answer.status === 'pending' ? 'Ждёт применения' : 'Сохранено'}),
+      h('span', {class: 'decision-preview', text: answer.answer || 'Условие пока неизвестно.'})),
+      h('p', {text: answer.answer || 'Условие пока неизвестно.'}), decisionEditButton(run, answer))));
 }
 function decisionSummary(run) {
   const card = run.input_card, consequential = card.claims.filter((claim) => ['unknown', 'conflict', 'proposal'].includes(claim.kind));
@@ -772,10 +808,22 @@ function decisionSummary(run) {
 }
 function askNowBlock(run) {
   const waiting = unansweredQuestions(run);
-  if (!waiting.length) return null;
-  const q = waiting[0];
+  const editing = editingQuestion(run), q = editing || waiting[0];
+  const recent = decisionRecords(run).filter((answer) => answer.status === 'applied').at(-1);
+  const receipt = recent ? h('details', {class: `question-receipt${recent.state === 'unknown' ? ' unknown' : ''}`},
+    h('summary', {text: recent.state === 'unknown' ? 'Открытое условие сохранено' : 'Уточнение сохранено'},
+      h('span', {class: 'decision-preview', text: recent.answer})),
+    h('strong', {text: recent.question}), h('p', {text: recent.answer}), decisionEditButton(run, recent)) : null;
+  if (!q) return receipt ? h('div', {class: 'ask-now-body'}, receipt) : null;
   const total = questionsOf(run).length;
+  const previous = editing ? decisionRecords(run).find((answer) => answer.question === editing.question) : null;
   return h('div', {class: 'ask-now-body'},
+    editing ? h('div', {class: 'answer-editing'}, h('p', {class: 'hint', text: `Меняем сохранённый ответ. Сейчас: ${previous?.answer || 'условие пока неизвестно'}`}),
+      h('button', {type: 'button', class: 'button small', text: 'Вернуться к вопросам', onClick: () => {
+        const box = $('#composerText');
+        if ((box?.value || '').trim() === `Вопрос ${q.number}:`) box.value = '';
+        S.questionEdit = null; render();
+      }})) : receipt,
     h('div', {class: 'ask-now-head'}, h('span', {class: 'num', text: String(q.number)}),
       h('span', {class: 'section-label', text: `Вопрос ${q.number} из ${total}`}),
       q.important ? h('span', {class: 'tag warn', text: 'Важно'}) : null,
@@ -791,8 +839,8 @@ function askNowBlock(run) {
    Начатое сообщение не трогаем: человек уже пишет своё. */
 function askNowPrefill(run, current) {
   if (current.trim()) return null;
-  const waiting = unansweredQuestions(run);
-  return waiting.length ? `Вопрос ${waiting[0].number}: ` : null;
+  const q = editingQuestion(run) || unansweredQuestions(run)[0];
+  return q ? `Вопрос ${q.number}: ` : null;
 }
 function collapsible(key, title, hint, fallbackOpen, bodyNodes) {
   const open = isOpen(key, fallbackOpen);
@@ -1228,7 +1276,32 @@ function journeyState(run, content, checked = false) {
     status = 'Образец сохранён. Теперь уточните подачу и название в контексте готового задания.';
   }
   if (['failed', 'interrupted'].includes(run.status)) status = 'Подготовка остановлена. Готовые этапы сохранены; продолжить можно в чате.';
-  return {steps, current, status, count: plan.length ? `Подготовлено ${new Set(tasks.map((task) => task.number)).size} из ${plan.length} заданий по замыслу` : ''};
+  const goal = ['failed', 'interrupted'].includes(run.status) ? 'Ближайшая цель — продолжить подготовку'
+    : written ? (checked && critics ? 'Рассмотрите результаты проверки' : 'Ближайшая цель — проверить готовый проект')
+      : first?.status === 'approved' ? 'Ближайшая цель — собрать проект целиком'
+        : first ? 'Первое задание готово — посмотрите, подходит ли направление'
+          : 'Ближайшая цель — получить первое задание';
+  return {steps, current, status, goal, count: plan.length ? `Подготовлено ${new Set(tasks.map((task) => task.number)).size} из ${plan.length} заданий по замыслу` : ''};
+}
+function projectSnapshot(run) {
+  const brief = S.thread.draft || run.request.brief, changed = Boolean(S.thread.draft_changes?.length);
+  // Old concepts remain visible in history, but must not masquerade as a design updated from the new inputs.
+  const concept = changed ? null : run.concept;
+  const actions = concept?.tasks?.filter((task) => !task.optional).map((task, i) => `${i + 1}. ${task.action || task.title}`).join('\n');
+  const rows = [['Чему научится участник', outcomesOf(brief.outcomes).map((text) => `• ${text}`).join('\n') || 'Образовательные результаты ещё не заданы.'],
+    ['Что будет делать', actions || (changed && run.concept ? 'Обновим действия при подготовке новой версии замысла.' : 'Действия появятся после подготовки замысла.')],
+    ['Что сдаст в итоге', brief.student_result || concept?.student_result || 'Итоговый результат ещё не указан.']];
+  const decisions = decisionRecords(run), unknown = decisions.filter((answer) => answer.state === 'unknown').length;
+  const applied = decisions.filter((answer) => answer.status === 'applied' && answer.state !== 'unknown').length;
+  const pending = decisions.filter((answer) => answer.status === 'pending').length;
+  return [h('summary', {}, h('strong', {text: 'Какой проект собираем'}),
+    h('span', {class: 'hint', text: `Сохранено уточнений: ${applied}${unknown ? ` · открытых условий: ${unknown}` : ''}${pending ? ` · ждут решения: ${pending}` : ''}`})),
+  h('div', {class: 'project-snapshot-body'},
+    h('p', {class: 'hint', text: 'Карточка собрана из сохранённых входов и решений. Выбор без сохранения сюда не попадает.'}),
+    h('dl', {class: 'live-project'}, rows.map(([label, text]) => h('div', {}, h('dt', {text: label}), h('dd', {text})))),
+    changed ? h('p', {class: 'hint', text: run.concept ? 'Входы изменились. Готовый замысел обновится после явного запуска новой версии.'
+      : 'Сохранённые решения учтём при подготовке замысла.'}) : null,
+    savedDecisions(run))];
 }
 function renderHeader(run) {
   $('#convTitle').textContent = S.thread.draft.title;
@@ -1238,8 +1311,12 @@ function renderHeader(run) {
   $('#stepper').replaceChildren(...steps.map(([label, done], i) => h('li', {class: i === current ? 'current' : done ? 'done' : '', 'aria-current': i === current ? 'step' : null},
     done && i !== current ? icon('check') : h('b', {text: `0${i + 1}`}), h('span', {text: label}))));
   if ($('#journeyStatus').textContent !== journey.status) $('#journeyStatus').textContent = journey.status;
+  $('#journeyGoal').textContent = S.thread.draft_changes?.length && run.concept ? 'Ближайшая цель — обновить замысел по вашим правкам' : journey.goal;
   $('#journeyCount').textContent = journey.count;
   $('#readyParts').hidden = !(S.content?.id === run.id && S.content?.tasks?.length);
+  $('#projectSnapshot').replaceChildren(...projectSnapshot(run));
+  // One reading focus: a large preview and a large question must not consume the viewport together.
+  $('#projectSnapshot').ontoggle = () => { if (latest()?.id === run.id) renderAskNow(run); };
 }
 function render(toBottom = false) {
   const run = latest();
@@ -1256,7 +1333,11 @@ function renderAskNow(run) {
   const place = $('#askNow');
   if (!place) return;
   // В чате контента свои вопросы к тексту; вопросы разбора входов туда не относятся.
-  const node = Content.active() ? null : askNowBlock(run);
+  const question = Content.active() ? null : askNowBlock(run);
+  const previewing = Boolean($('#projectSnapshot')?.open);
+  const node = question && (S.fieldEdit || previewing) ? h('details', {class: 'question-during-edit', onToggle: () => {
+    if (node.open && previewing) $('#projectSnapshot').open = false;
+  }}, h('summary', {text: S.fieldEdit ? 'Вопросы свёрнуты, пока вы редактируете поле' : 'Вернуться к вопросам проекта'}), question) : question;
   place.hidden = !node;
   place.replaceChildren(...(node ? [node] : []));
   if (!node) return;
@@ -1315,7 +1396,7 @@ function canAdvanceQuestions(run) {
   if (unsaved) { notifyConv('В карточках есть несохранённая правка. Сохраните её или удалите черновик перед переходом.'); return false; }
   const box = $('#composerText'), text = (box.value || '').trim();
   const written = text && !/^Вопрос\s+\d+:\s*$/i.test(text);
-  const selected = unansweredQuestions(run).some((q) => {
+  const selected = questionsOf(run).some((q) => {
     const draft = answerDraft(answerDraftKey(run, q));
     return /^\d+$/.test(draft.mode) || Boolean(draft.text?.trim());
   });

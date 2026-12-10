@@ -397,6 +397,29 @@ button.card-head[aria-expanded="true"] svg { transform: rotate(180deg); }
 .saved-decisions summary { cursor: pointer; font-weight: 600; }
 .decision-row { padding: 12px 0; display: grid; gap: 6px; }
 .decision-row p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.decision-row > summary { cursor: pointer; }
+.decision-row > summary .tag { margin-left: 8px; }
+.decision-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--ink-2); font-weight: 400; flex-basis: 100%; overflow-wrap: anywhere; }
+.question-receipt { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.question-receipt summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--ok); }
+.question-receipt.unknown summary { color: var(--warn); }
+.question-receipt .decision-preview { font-size: 12px; margin-top: 4px; }
+.question-receipt p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.question-during-edit { padding: 10px 14px; }
+.question-during-edit > summary { cursor: pointer; font-size: 13px; color: var(--ink-2); }
+.question-during-edit[open] > summary { margin-bottom: 12px; }
+.project-snapshot { padding: 10px 28px; background: var(--surface); border-bottom: 1px solid var(--line); flex-shrink: 0; }
+.project-snapshot > summary { cursor: pointer; font-size: 13px; }
+.project-snapshot > summary .hint { margin-left: 16px; }
+.project-snapshot-body { max-height: min(28vh, 280px); overflow-y: auto; padding-top: 12px; }
+.live-project { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; margin: 12px 0; }
+.live-project dt { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+.live-project dd { font-size: 13px; margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.journey-goal { flex-basis: 100%; font-size: 14px; font-weight: 600; color: var(--ink); }
+@media (max-width: 720px) {
+  .project-snapshot { padding: 8px 16px; }
+  .live-project { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+}
 .answer-controls { display: grid; gap: 10px; margin-top: 12px; }
 .answer-options { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
 .answer-options legend { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
