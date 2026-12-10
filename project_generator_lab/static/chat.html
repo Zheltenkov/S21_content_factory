@@ -5,10 +5,10 @@
   <title>Подготовка проекта · Школа 21</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="static/css/fonts.css">
-  <link rel="stylesheet" href="static/chat.css?v=20261210-metodolog-01">
-  <script src="static/chat-review.js?v=20261210-metodolog-01" defer></script>
-  <script src="static/content.js?v=20261210-metodolog-01" defer></script>
-  <script src="static/chat.js?v=20261210-metodolog-01" defer></script>
+  <link rel="stylesheet" href="static/chat.css?v=20261210-metodolog-03">
+  <script src="static/chat-review.js?v=20261210-metodolog-03" defer></script>
+  <script src="static/content.js?v=20261210-metodolog-03" defer></script>
+  <script src="static/chat.js?v=20261210-metodolog-03" defer></script>
 </head>
 <body>
 <div class="app intake-mode" id="app">
@@ -126,10 +126,17 @@
       <header class="conv-head">
         <button type="button" class="icon-button menu-toggle" data-toggle="side" aria-label="Открыть список проектов"><span data-icon="menu"></span></button>
         <div class="conv-title"><strong id="convTitle"></strong><small id="convSub"></small></div>
-        <ol class="stepper" id="stepper" aria-label="Этапы подготовки"></ol>
         <button type="button" class="button secondary small" id="previewButton">Предпросмотр</button>
         <button type="button" class="button secondary small panel-toggle" data-toggle="panel" aria-label="Показать задание на генерацию">Задание<span class="count" id="panelCount" hidden></span></button>
       </header>
+      <nav class="journey" aria-label="Путь подготовки проекта">
+        <ol class="stepper" id="stepper" aria-label="Этапы подготовки"></ol>
+        <div class="journey-status">
+          <span id="journeyStatus" role="status" aria-live="polite"></span>
+          <span id="journeyCount"></span>
+          <button type="button" class="link-button" id="readyParts" hidden>Посмотреть готовые части</button>
+        </div>
+      </nav>
       <div class="messages" id="messages" aria-live="polite"><div class="column" id="messageColumn"></div></div>
       <div class="composer-wrap">
         <div class="notice conv-notice" id="convNotice" role="alert" hidden></div>

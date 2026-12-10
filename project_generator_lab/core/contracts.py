@@ -35,7 +35,8 @@ from pydantic import BaseModel, ConfigDict, ValidationInfo, model_validator
 # 11: source-bound cause objects and checkpointed task-contract preservation during generation.
 # 12: chat proposals can refer to a specific finding in a versioned 1–56 report.
 # 13: suggested question answers and explicit unknown clarification state (methodologist workbench).
-STORED_SCHEMA = 13
+# 14: an opt-in first-task sample before style/title decisions; earlier drafts keep their original route.
+STORED_SCHEMA = 14
 
 
 class Contract(BaseModel):

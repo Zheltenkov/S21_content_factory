@@ -188,6 +188,11 @@ const Content = (() => {
       ? h('span', {class: 'tag warn', text: `написано в стиле «${(STYLE_NAME[t.written_in] || t.written_in).toLowerCase()}»`}) : null;
     return h('div', {class: 'card'},
       head(taskHeading(t), t.status, taskFieldButton(t, 'title', 'Название'), apart, plan.optional ? h('span', {class: 'tag info', text: 'Бонус'}) : null, h('span', {class: 'hint', text: `${num(plan.hours)} ч`})),
+      S.content.sample_first && t.number === S.content.handoff.tasks[0]?.number ? h('div', {class: 'card-row'},
+        h('strong', {text: 'Первое задание — образец для обсуждения'}),
+        h('p', {class: 'hint', text: S.content.style?.status === 'draft' || S.content.summary?.status === 'draft'
+          ? 'Это реальное задание по замыслу. Название и подача предварительные; согласование задания не утверждает весь комплект.'
+          : 'Образец по согласованной подаче. Проверка и согласование всего комплекта выполняются отдельно.'})) : null,
       h('div', {class: 'card-row'}, h('ul', {class: 'or-list', 'aria-label': 'Образовательные результаты задания'}, outcomeTexts(plan.outcome_numbers).map((text) => h('li', {text})))),
       h('details', {}, h('summary', {text: 'Контракт задания из согласованного замысла'}),
         rows([['Действие участника', plan.action], ['Сдаваемый результат', plan.deliverable],
@@ -288,9 +293,13 @@ const Content = (() => {
   function partNode(part) {
     const [kind, key] = [part.split(':')[0], part.slice(part.indexOf(':') + 1)];
     const c = S.content;
-    if (kind === 'handoff') return handoffCard();
-    if (kind === 'style') return c.style ? styleCard(c.style) : null;
-    if (kind === 'summary') return c.summary ? summaryCard(c.summary) : null;
+    if (['handoff', 'style', 'summary'].includes(kind)) {
+      const card = kind === 'handoff' ? handoffCard() : kind === 'style' ? (c.style ? styleCard(c.style) : null) : (c.summary ? summaryCard(c.summary) : null);
+      if (!card || !c.sample_first) return card;
+      // Keep the first real task prominent; metadata stays available and opens when it needs a decision.
+      return h('details', {class: 'sample-context', open: c.next_step?.action === `approve_${kind}`},
+        h('summary', {text: {handoff: 'Переданные ОР и ограничения', style: 'Подача проекта — уточним после образца', summary: 'Название и описание из замысла'}[kind]}), card);
+    }
     if (kind === 'task') { const t = c.tasks.find((x) => x.number === Number(key)); return t ? taskCard(t) : null; }
     if (kind === 'theory_plan') return c.theory_plan ? planCard(c.theory_plan) : null;
     if (kind === 'theory') return c.theory ? theoryCard(c.theory) : null;
@@ -436,6 +445,12 @@ const Content = (() => {
   }
   function nextStep() {
     const step = S.content.next_step;
+    if (!active() && step.action === 'start' && S.content.sample_available) {
+      return assistant('что дальше', h('p', {class: 'prose', text: 'Замысел согласован. Можно сразу подготовить первое задание: название и подачу уточним на примере готового текста.'}),
+        h('div', {class: 'suggestions'},
+          chip('Подготовить образец первого задания', () => advance('start_sample', null, 'Подготовить образец первого задания'), 'primary'),
+          chip('Начать с выбора стиля и названия', () => advance('start', null, 'Начать с выбора стиля и названия'))));
+    }
     if (busy()) {
       return assistant('работаю', h('div', {class: 'progress'}, h('span', {class: 'spinner', 'aria-hidden': 'true'}), h('span', {text: `${S.content.busy}…`})),
         h('p', {class: 'hint', text: step.text}));
@@ -501,14 +516,17 @@ const Content = (() => {
     S.content = run && run.status === 'approved' ? await load(run.id) : null;
   }
   function advance(action, number, label, revision) {
+    const runId = latest()?.id, threadId = S.thread?.id;
     waiting(label, 'Запускаю…');
     return act(async () => {
       try {
         const body = {action, number: number === undefined ? null : number};
-        S.content = action === 'start' ? await post(`api/content/${encodeURIComponent(latest().id)}/start`)
+        const next = ['start', 'start_sample'].includes(action) ? await post(`api/content/${encodeURIComponent(runId)}/${action === 'start_sample' ? 'start-sample' : 'start'}`)
           : action === 'prepare_draft' ? await post(url('/prepare-draft'), {})
           : action === 'approve_bundle' ? await post(url('/approve-bundle'), revision ? {revision} : {})
           : await post(url('/advance'), body);
+        // A delayed start belongs to its original project even after the user switches chats.
+        if (S.thread?.id === threadId && latest()?.id === runId) S.content = next;
       } finally { done(); }
       render(true); schedulePoll();
     }).finally(() => { if (S.sending) { done(); render(); } });

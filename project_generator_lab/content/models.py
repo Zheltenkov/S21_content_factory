@@ -760,6 +760,8 @@ class ContentDraft(Contract):
     busy: str = ""
     assembled_at: str | None = None
     batch_prepared: bool = False
+    # Opt-in route: the first real task precedes cosmetic decisions; historical drafts retain their route.
+    sample_first: bool = False
     task_guard_audits: list[TaskGuardAudit] = Field(default_factory=list, max_length=256)
 
     def since(self, version: str) -> bool:

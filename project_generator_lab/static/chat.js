@@ -655,11 +655,22 @@ function answerControls(run, question) {
       : 'Браузер не сохранил черновик на диск. Не закрывайте вкладку до отправки ответа.';
   };
   const choices = [...options.map((value, i) => [String(i), value]), ['custom', 'Свой ответ'], ['unknown', 'Пока неизвестно']];
-  const radios = choices.map(([value, label]) => h('label', {class: 'answer-option'},
-    h('input', {type: 'radio', name: key, value, checked: state.mode === value, disabled: answerSending.has(key),
-      onChange: () => { state.mode = value; persist(); }}), h('span', {text: label})));
-  text.addEventListener('input', () => { state.text = text.value; if (!state.mode) state.mode = 'custom'; persist(); });
-  const button = h('button', {type: 'button', class: 'button small', text: 'Сохранить ответ', disabled: answerSending.has(key)});
+  const inputs = [];
+  const radios = choices.map(([value, label]) => {
+    const input = h('input', {type: 'radio', name: key, value, checked: state.mode === value, disabled: answerSending.has(key),
+      onChange: () => { state.mode = value; persist(); }});
+    inputs.push(input);
+    return h('label', {class: 'answer-option'}, input, h('span', {text: label}));
+  });
+  text.addEventListener('input', () => {
+    state.text = text.value;
+    if (!state.mode) {
+      state.mode = 'custom';
+      inputs.forEach((input) => { input.checked = input.value === 'custom'; });
+    }
+    persist();
+  });
+  const button = h('button', {type: 'button', class: 'button primary small', text: 'Сохранить ответ', disabled: answerSending.has(key)});
   button.addEventListener('click', async () => {
     if (answerSending.has(key)) return;
     const selected = /^\d+$/.test(state.mode) ? options[Number(state.mode)] : '';
@@ -693,7 +704,8 @@ function answerControls(run, question) {
     h('p', {class: 'hint', text: 'Входные данные изменились после начала ответа. Сверьте ответ с текущими ОР и ограничениями перед отправкой.'}),
     h('button', {type: 'button', class: 'button small', text: 'Сверено с текущими входами', onClick: () => { state.revision = originRevision; persist(); reconcile.hidden = true; }})) : null;
   return h('div', {class: 'answer-controls'}, reconcile, h('fieldset', {class: 'answer-options'},
-    h('legend', {text: 'Выберите ответ или напишите свой'}), radios), text,
+    h('legend', {text: 'Выберите один вариант'}), radios),
+    h('label', {class: 'answer-detail'}, h('span', {text: 'Свой ответ или дополнение к выбранному варианту'}), text),
     h('div', {class: 'actions'}, button), persistence, error,
     h('small', {class: 'hint', text: 'Ответ сохраняет уточнение. Согласование и переход к следующему этапу выполняются отдельно.'}));
 }
@@ -996,7 +1008,10 @@ function chip(label, onClick, kind = '') {
 function nextStepMessage(run, step) {
   // Suggestions, as in a chat assistant: the stage action first, then shortcuts. A click is a reply in the dialogue.
   const chips = [];
-  if (step.action) chips.push(chip(step.button, () => advance(step.action, step.button), 'primary'));
+  if (step.action === 'approve') {
+    chips.push(chip('Согласовать и подготовить первое задание', () => approveAndSample(run), 'primary'));
+    chips.push(chip('Только согласовать', () => advance('approve', 'Только согласовать')));
+  } else if (step.action) chips.push(chip(step.button, () => advance(step.action, step.button), 'primary'));
   // The other path at the inputs stage: tell what to change; the assistant turns it into edits of the brief.
   if (step.edit_hint) chips.push(chip('Изменить или дополнить требования', () => askForEdits(step.edit_hint)));
   if (run.status === 'input_review' && !S.thread.draft_changes.length) {
@@ -1164,18 +1179,41 @@ function reviseTask(number, title) {
   addToComposer(`Задание ${number} «${title}»: `);
 }
 function autoGrow() { const text = $('#composerText'); text.style.height = 'auto'; text.style.height = `${Math.min(text.scrollHeight, 240)}px`; }
+function journeyState(run, content, checked = false) {
+  const c = content?.exists && content.id === run.id ? content : null;
+  const plan = c?.handoff?.tasks || [], planned = new Set(plan.map((task) => task.number));
+  const tasks = (c?.tasks || []).filter((task) => planned.has(task.number));
+  const first = tasks.find((task) => task.number === plan[0]?.number);
+  const agreed = run.status === 'approved', inputs = Boolean(run.input_card || agreed);
+  const written = Boolean(c?.next_step?.bundle_written);
+  const critics = Boolean(c?.review && !c.review_stale);
+  const steps = [['Входы', inputs], ['Решения', agreed], ['Образец', first?.status === 'approved'],
+    ['Проект', written], ['Проверка', Boolean(checked && critics)]];
+  const current = steps.findIndex(([, done]) => !done);
+  let status = current < 0 ? 'Отчёты готовы для рассмотрения. Решение по проекту принимает методолог.'
+    : current === 0 ? 'Разбираем входы. Сначала проверьте образовательные результаты.'
+      : current === 1 ? (run.concept ? 'Замысел подготовлен: проверьте ОР и решения перед первым заданием.' : 'Готовим замысел по входным требованиям.')
+        : current === 2 ? (first ? 'Первое задание готово: оцените ситуацию, действие и результат.' : 'Следующий результат — первое задание. Название и подачу можно уточнить после него.')
+          : current === 3 ? 'Собираем остальные задания, материалы и вводную часть.' : 'Проверка 1–56 и авторские критики. Наличие отчёта не означает отсутствие замечаний.';
+  if (run.status === 'input_review') status = 'Входы разобраны: уточните важное или продолжите с открытыми условиями.';
+  if (run.status === 'running') status = [...(run.events || [])].reverse().find((event) => event.status === 'running')?.message || 'Готовим текущий этап. Завершённые результаты сохраняются.';
+  if (c?.busy) status = `${c.busy}. Готовые части можно читать в предпросмотре.`;
+  else if (c?.sample_first && first?.status === 'approved' && ['approve_style', 'approve_summary'].includes(c.next_step?.action)) {
+    status = 'Образец сохранён. Теперь уточните подачу и название в контексте готового задания.';
+  }
+  if (['failed', 'interrupted'].includes(run.status)) status = 'Подготовка остановлена. Готовые этапы сохранены; продолжить можно в чате.';
+  return {steps, current, status, count: plan.length ? `Подготовлено ${new Set(tasks.map((task) => task.number)).size} из ${plan.length} заданий по замыслу` : ''};
+}
 function renderHeader(run) {
   $('#convTitle').textContent = S.thread.draft.title;
   $('#convSub').textContent = [S.thread.draft.block, run.request.curriculum ? run.request.curriculum.filename : 'без учебного плана'].filter(Boolean).join(' · ');
-  const runningEvent = run.status === 'running' ? [...run.events].reverse().find((e) => e.status === 'running') : null;
-  const stage = runningEvent ? runningEvent.stage : null;
-  let steps = [['Входы', Boolean(run.input_card)], ['Замысел', Boolean(run.concept)], ['Проверка', Boolean(run.review)], ['Согласование', run.status === 'approved']];
-  let current = stage === 'context' || stage === 'inputs_approval' ? 0 : stage === 'design' ? 1 : stage === 'review' ? 2
-    : run.status === 'input_review' ? 0 : run.status === 'review' ? 3 : run.status === 'approved' ? -1 : steps.findIndex(([, done]) => !done);
-  const content = Content.steps();
-  if (content) ({list: steps, current} = content);
+  const journey = journeyState(run, S.content, ProjectReview.complete());
+  const {steps, current} = journey;
   $('#stepper').replaceChildren(...steps.map(([label, done], i) => h('li', {class: i === current ? 'current' : done ? 'done' : '', 'aria-current': i === current ? 'step' : null},
     done && i !== current ? icon('check') : h('b', {text: `0${i + 1}`}), h('span', {text: label}))));
+  if ($('#journeyStatus').textContent !== journey.status) $('#journeyStatus').textContent = journey.status;
+  $('#journeyCount').textContent = journey.count;
+  $('#readyParts').hidden = !(S.content?.id === run.id && S.content?.tasks?.length);
 }
 function render(toBottom = false) {
   const run = latest();
@@ -1242,6 +1280,35 @@ function decide(message, verdict, values) {
 }
 function waiting(label, note) { S.sending = true; S.pendingText = label; S.pendingNote = note; render(true); }
 function done() { S.sending = false; S.pendingText = ''; S.pendingNote = ''; }
+async function approveAndSample(run) {
+  const threadId = S.thread.id, runId = run.id;
+  waiting('Согласовать и подготовить первое задание', 'Фиксирую замысел, затем запускаю образец…');
+  return act(async () => {
+    try {
+      const agreed = await post(`api/threads/${encodeURIComponent(threadId)}/advance`, {action: 'approve'});
+      if (S.thread?.id !== threadId) return;
+      S.thread = agreed;
+      await refreshRuns(false);
+      if (S.thread?.id !== threadId || latest()?.id !== runId) return;
+      // The task is launched only after explicit approval succeeded, using that same approved run.
+      const content = await post(`api/content/${encodeURIComponent(runId)}/start-sample`);
+      if (S.thread?.id === threadId && latest()?.id === runId) S.content = content;
+    } finally {
+      done();
+      if (S.thread?.id === threadId) {
+        // Recover a committed approval even when its acknowledgement or the following start was lost.
+        const recovered = await api(`api/threads/${encodeURIComponent(threadId)}`);
+        if (S.thread?.id !== threadId) return;
+        S.thread = recovered;
+        await refreshRuns(false);
+        if (S.thread?.id !== threadId || latest()?.id !== runId) return;
+        const fresh = await Content.load(runId);
+        if (S.thread?.id !== threadId || latest()?.id !== runId) return;
+        S.content = fresh; render(true); remember(); schedulePoll();
+      }
+    }
+  });
+}
 function advance(action, label) {
   // Shown at once as the methodologist's reply; the server stores the same words in the history.
   waiting(label, 'Запускаю…');
@@ -1489,6 +1556,10 @@ async function init() {
     // A direct preview action opens the existing panel; it never toggles an already open preview shut.
     if (!$('#app').classList.contains('panel-open')) toggleDrawer('panel');
   });
+  $('#readyParts').addEventListener('click', () => $('#previewButton').click());
+  // The report widget loads independently; update milestones when its actual saved state paints, not on a timer.
+  new MutationObserver(() => { const run = latest(); if (run) renderHeader(run); })
+    .observe($('#messageColumn'), {childList: true, subtree: true});
   $('#backdrop').addEventListener('click', closeDrawers);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawers(); });
   try {

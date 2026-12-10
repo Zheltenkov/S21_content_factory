@@ -22,7 +22,7 @@ from ..core.generation import GenerationSettings
 from ..core.intents import is_agreement, is_proceed, wants_to_see
 from ..core.llm import ModelClient, ModelUnavailable, model_configuration, reviewer_model
 from ..core.search import SearchClient
-from . import flow, render, store
+from . import flow, render, sample, store
 from .checks import blocking, run_checks
 from .edits import apply, build_patches, expire_stale, normalize, revert, supersede
 from .handoff import ConceptHandoff, HandoffSource, HandoffUnavailable, card
@@ -94,7 +94,8 @@ class BundleApproval(Contract):
 
 def view(draft: ContentDraft | None, run_id: str) -> dict[str, object]:
     if draft is None:
-        return {"id": run_id, "exists": False, "next_step": next_step(None), "content_version": CONTENT_VERSION}
+        return {"id": run_id, "exists": False, "next_step": next_step(None), "content_version": CONTENT_VERSION,
+                "sample_available": True}
     blocks = blocking(draft)
     return {**draft.model_dump(exclude={"prompt_snapshots"}), "exists": True,
             "next_step": next_step(draft, [c.message for c in blocks]),
@@ -205,6 +206,40 @@ async def start(run_id: UUID) -> dict[str, object]:
         # The style the project is told in comes before any of its text.
         outcome = flow.perform(draft, "write_style")
         draft.messages.append(ContentMessage(role="assistant", text=outcome.text))
+        store.save(draft)
+    launch_after_save(draft, outcome)
+    return view(draft, key)
+
+
+@router.post("/api/content/{run_id}/start-sample")
+async def start_sample(run_id: UUID) -> dict[str, object]:
+    """Start one real, contract-checked task after explicit concept approval; retries never start another job."""
+    key = str(run_id)
+    async with store.lock(key):
+        # Ownership and explicit concept approval are checked before inspecting or creating content.
+        handoff = concept(key)
+        if store.exists(key):
+            draft = loaded(key)
+            if not draft.sample_first:
+                raise HTTPException(409, "Контент уже начат обычным маршрутом. Продолжите его без замены готовых частей.")
+            return view(draft, key)
+        if not model_configuration()[0]:
+            raise HTTPException(503, "На сервере не настроено подключение к модели")
+        draft = ContentDraft(id=key, owner_id=current_owner.get(), content_version=CONTENT_VERSION,
+                             handoff=handoff, prompt_snapshots=snapshot())
+        try:
+            number = sample.seed(draft)
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from error
+        render.ensure_checklist(draft)
+        draft.messages.extend([
+            ContentMessage(role="methodologist", text="Подготовить образец первого задания"),
+            ContentMessage(role="assistant", part="handoff", text="Первое задание готовится по согласованному замыслу. ОР и ограничения сохранены."),
+            ContentMessage(role="assistant", part="style", text="Подача пока предварительная: сначала посмотрите задание, затем уточним стиль."),
+            ContentMessage(role="assistant", part="summary", text="Пока используем название и описание из замысла. Они ещё не согласованы как текст README."),
+        ])
+        outcome = flow.perform(draft, "write_task", number)
+        say(draft, outcome)
         store.save(draft)
     launch_after_save(draft, outcome)
     return view(draft, key)

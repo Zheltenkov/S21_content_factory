@@ -130,6 +130,9 @@ def next_step(draft: ContentDraft | None, blocks: list[str] | None = None) -> di
                                "edit_hint": "", "alternatives": [], "project_review": False, "bundle_written": False}
     if draft is None:
         return {**step, **START}
+    if draft.sample_first:
+        step["route"] = ("Этапы контента: образец первого задания → подача и название → остальные задания и материалы → "
+                         "теория и введение → весь текст → проверка 1–56 и критики → README.")
     # Keep the review of the whole project reachable while a later edit is awaiting approval.
     written = bundle_written(draft)
     step["bundle_written"] = written
@@ -145,6 +148,19 @@ def next_step(draft: ContentDraft | None, blocks: list[str] | None = None) -> di
     if latest_pending(draft):
         return {**step, "action": "apply_pending", "button": "Применить правки", "title": "Есть правки без решения",
                 "text": "Примените, измените или отклоните правки выше. Кнопка применит последние предложенные правки."}
+    if draft.sample_first and draft.handoff.tasks:
+        first = draft.handoff.tasks[0].number
+        sample = draft.task(first)
+        if sample is None:
+            return {**step, "action": "write_task", "number": first, "button": "Подготовить образец первого задания",
+                    "title": "Сначала — первое задание",
+                    "text": "Название и подача предварительные. Пишем одно задание по согласованному замыслу и проверяем его контракт."}
+        if sample.status == "draft":
+            return {**step, "action": "approve_task", "number": first, "button": "Первое задание подходит — продолжить",
+                    "title": "Первое задание готово для обсуждения",
+                    "text": "Оцените ситуацию, действие, сдаваемый результат и проверку. Кнопка согласует только это задание. "
+                            "Название и подачу уточним следующим шагом; это не согласование всего проекта.",
+                    "edit_hint": f"Что поменять в задании {first}…"}
     # The style comes before any text: every part is written in it. A draft begun before the styles has none.
     if draft.styled() and draft.style is None:
         return {**step, "action": "write_style", "button": "Предложить стиль проекта", "title": "Начнём со стиля",
