@@ -35,20 +35,18 @@ test('compact card preserves exact outcomes while full claims start collapsed', 
   assert.equal(node.byTag('button').find((n)=>n.textContent.includes('Как я понял')).getAttribute('aria-expanded'),'false');
 });
 
-test('choice has no default and does not submit, custom text persists per exact question and project', () => {
+test('choice has no default, persists per exact question and project, and does not submit', () => {
   const js=setup(); let node=controls(js);
   assert(node.byTag('input').every((n)=>!n.checked));
   js('post=()=>{throw new Error("unexpected send")};');
   node.byTag('input')[0].listeners.change[0]();
-  node.byTag('textarea')[0].value='Только документация';
-  node.byTag('textarea')[0].listeners.input[0]();
   node=controls(js);
   assert.equal(node.byTag('input')[0].checked,true);
-  assert.equal(node.byTag('textarea')[0].value,'Только документация');
+  assert.equal(node.byTag('textarea').length,0);
   js("S.thread.id='thread-b'");
-  assert.equal(controls(js).byTag('textarea')[0].value,'');
+  assert(controls(js).byTag('input').every((n)=>!n.checked));
   js("S.thread.id='thread-a'; S.runs['run-a'].input_card.questions[0].question='Другая формулировка'");
-  assert.equal(controls(js).byTag('textarea')[0].value,'');
+  assert(controls(js).byTag('input').every((n)=>!n.checked));
 });
 
 test('explicit save sends bound deterministic answer and never starts a generation stage', async () => {

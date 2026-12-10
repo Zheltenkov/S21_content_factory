@@ -641,10 +641,7 @@ function answerControls(run, question) {
   const key = answerDraftKey(run, question), saved = answerDraft(key);
   const originThreadId = S.thread.id, originRevision = S.thread.answer_revision;
   const options = (question.options || []).filter((item) => typeof item === 'string' && item.trim());
-  const text = h('textarea', {rows: 2, maxlength: 600, class: 'answer-text', value: saved.text || '',
-    'aria-label': 'Свой ответ или пояснение', placeholder: 'Свой ответ или пояснение к варианту'});
   const error = h('p', {class: 'hint', role: 'alert', text: answerErrors.get(key) || ''});
-  text.readOnly = answerSending.has(key);
   const state = {...saved, revision: saved.revision || originRevision};
   const persistence = h('p', {class: 'hint', role: 'status'});
   const persist = () => {
@@ -654,7 +651,7 @@ function answerControls(run, question) {
     persistence.textContent = stored ? 'Черновик ответа сохранён в этом браузере.'
       : 'Браузер не сохранил черновик на диск. Не закрывайте вкладку до отправки ответа.';
   };
-  const choices = [...options.map((value, i) => [String(i), value]), ['custom', 'Свой ответ'], ['unknown', 'Пока неизвестно']];
+  const choices = [...options.map((value, i) => [String(i), value]), ['unknown', 'Пока неизвестно']];
   const inputs = [];
   const radios = choices.map(([value, label]) => {
     const input = h('input', {type: 'radio', name: key, value, checked: state.mode === value, disabled: answerSending.has(key),
@@ -662,40 +659,46 @@ function answerControls(run, question) {
     inputs.push(input);
     return h('label', {class: 'answer-option'}, input, h('span', {text: label}));
   });
-  text.addEventListener('input', () => {
-    state.text = text.value;
-    if (!state.mode) {
-      state.mode = 'custom';
-      inputs.forEach((input) => { input.checked = input.value === 'custom'; });
-    }
-    persist();
-  });
   const button = h('button', {type: 'button', class: 'button primary small', text: 'Сохранить ответ', disabled: answerSending.has(key)});
+  // Older versions allowed a second text box. Preserve that draft and move it only on the person's explicit action.
+  const recovery = state.text?.trim() ? h('div', {class: 'answer-reconcile'},
+    h('p', {class: 'hint', text: 'Ранее набранный ответ сохранён. Его можно скопировать в нижнее поле без отправки.'}),
+    h('p', {class: 'answer-recovered', text: state.text}),
+    h('button', {type: 'button', class: 'button small', text: 'Перенести текст в чат', onClick: () => {
+      if (S.thread?.id !== originThreadId || latest()?.id !== run.id || S.sending) {
+        error.textContent = 'Откройте исходный проект и дождитесь завершения отправки. Черновик сохранён.'; return;
+      }
+      const box = $('#composerText'), prefix = `Вопрос ${question.number}:`;
+      if (box.value.trim() === prefix) box.value = '';
+      addToComposer(`${prefix} ${state.text}`);
+      // Keep the original saved copy too: the composer itself is not persisted across a browser reload.
+      recovery.hidden = true;
+    }})) : null;
   button.addEventListener('click', async () => {
     if (answerSending.has(key)) return;
     const selected = /^\d+$/.test(state.mode) ? options[Number(state.mode)] : '';
-    const answer = [selected, text.value.trim()].filter(Boolean).join(' — ') || (state.mode === 'unknown' ? 'Пока неизвестно' : '');
+    const answer = selected || (state.mode === 'unknown' ? 'Пока неизвестно' : '');
     if (answer.length > 600) { error.textContent = 'Сократите ответ до 600 символов. Длинные уточнения можно отправить в чате.'; return; }
-    if (state.mode !== 'unknown' && !answer) { error.textContent = 'Выберите вариант или напишите ответ.'; return; }
+    if (state.mode !== 'unknown' && !answer) { error.textContent = 'Выберите вариант или напишите ответ в нижнем поле чата.'; return; }
     const threadId = originThreadId;
     if (S.thread?.id !== threadId) { error.textContent = 'Проект сменился. Ответ остался в черновике исходного проекта.'; return; }
     if (!state.requestId) persist();
     const submitted = JSON.stringify(answerDraft(key));
     const payload = {request_id: state.requestId, run_id: run.id, number: question.number, question: question.question,
       key: question.key || '', answer, unknown: state.mode === 'unknown', revision: state.revision};
-    answerSending.add(key); button.disabled = true; text.readOnly = true;
-    radios.forEach((label) => { label.querySelector?.('input')?.setAttribute('disabled', ''); });
+    answerSending.add(key); button.disabled = true;
+    inputs.forEach((input) => { input.disabled = true; });
     error.textContent = ''; answerErrors.delete(key);
     try {
       const next = await post(`api/threads/${encodeURIComponent(threadId)}/answers`, payload);
-      if (JSON.stringify(answerDraft(key)) === submitted) keepAnswerDraft(key, null);
+      if (JSON.stringify(answerDraft(key)) === submitted) keepAnswerDraft(key, state.text?.trim() ? {...state, mode: '', requestId: null} : null);
       if (S.thread?.id === threadId) { S.thread = next; render(); }
     } catch (problem) {
       error.textContent = `${problem.message} Ответ остался в этом окне; его можно отправить повторно.`;
       answerErrors.set(key, error.textContent);
     } finally {
-      answerSending.delete(key); button.disabled = false; text.readOnly = false;
-      radios.forEach((label) => { const input = label.querySelector?.('input'); if (input) input.disabled = false; });
+      answerSending.delete(key); button.disabled = false;
+      inputs.forEach((input) => { input.disabled = false; });
       if (S.thread?.id === threadId) render();
     }
   });
@@ -705,7 +708,7 @@ function answerControls(run, question) {
     h('button', {type: 'button', class: 'button small', text: 'Сверено с текущими входами', onClick: () => { state.revision = originRevision; persist(); reconcile.hidden = true; }})) : null;
   return h('div', {class: 'answer-controls'}, reconcile, h('fieldset', {class: 'answer-options'},
     h('legend', {text: 'Выберите один вариант'}), radios),
-    h('label', {class: 'answer-detail'}, h('span', {text: 'Свой ответ или дополнение к выбранному варианту'}), text),
+    recovery, h('small', {class: 'hint', text: 'Свободный ответ или дополнение напишите в нижнем поле чата.'}),
     h('div', {class: 'actions'}, button), persistence, error,
     h('small', {class: 'hint', text: 'Ответ сохраняет уточнение. Согласование и переход к следующему этапу выполняются отдельно.'}));
 }
