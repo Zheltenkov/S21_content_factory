@@ -1,6 +1,6 @@
 # Состояние сессии
 
-Обновлён: 2026-12-10 · Агент: Codex · Ветка: metodolog · Рабочее дерево: изменения карточек подготовлены к коммиту
+Обновлён: 2026-12-10 · Агент: Codex · Ветка: metodolog · Рабочее дерево: чисто после итогового коммита памяти
 
 ## Задача
 Упростить работу методолога: три варианта ответа и свободный чат, правки входов прямо в карточках. Всё в metodolog; main и бой без выкладки.
@@ -11,7 +11,7 @@
 - tests/js/brief-card-editor.test.mjs, tests/concept/test_dialogue.py — изоляция, ошибки, новые входы модели, неизменные ОР/ограничения и frozen run. 36целевыхAPIpassed,121JSpassed. Ruff/mypy102зелёные.
 - .tmp/brief-full-pytest.log —2021passed/30skip и один HTML cache-version failure; исправлен, .tmp/brief-static-recheck.log —8passed. Остальные проверки генерации/E1–E6/1–56 прошли.
 - Браузер QA8012: inline, reload, смена проекта, сохранение, реальный409между вкладками/сверка. Модель отключена, платных запросов0.
-- project_generator_lab/docs/early-first-task.md описывает новые границы. Подробности/предыдущие коммиты — facts/metodolog-first-package.md; HEAD до этого пакета6e78c4e.
+- project_generator_lab/docs/early-first-task.md описывает новые границы. Подробности/предыдущие коммиты — facts/metodolog-first-package.md; код карточек сохранён в ab6743d (metodolog).
 
 ## Следующий шаг
 - Проверка методологом в локальном прототипе; не выкладывать в main/на бой без отдельного запроса.
