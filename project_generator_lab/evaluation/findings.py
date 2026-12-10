@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import Field
 
 from ..core.contracts import Contract
+from .cause_identity import object_key, task_scope
 from .models import Evaluation, Evidence, FileRecord, Verdict
 
 
@@ -14,11 +15,66 @@ class Finding(Contract):
     id: str
     title: str
     level: Literal["critical", "defect", "partial"]
-    basis: Literal["missing_dependency", "criterion"]
+    basis: Literal["missing_dependency", "criterion", "shared_cause"]
     criteria: list[int]
     reason: str
     suggestion: str
     evidence: list[Evidence] = Field(default_factory=list)
+    observations: list[Verdict] = Field(default_factory=list)
+
+
+def cause_key(verdict: Verdict, report: Evaluation) -> str:
+    """Identity uses a stable display label, mechanism and literal source anchor, not inflection matching."""
+    cause = verdict.cause
+    if not cause or not cause.exclusive or cause.kind in {"other", "unknown_input", "environment"}:
+        return ""
+    units = {u.id: u for u in report.snapshot.units}
+    source = units.get(cause.anchor.unit)
+    if not source or cause.anchor.quote not in source.text:
+        return ""
+    # A new explicit identity must be proved on its own; a malformed reference cannot merge by a display name.
+    if cause.object_ref is not None:
+        return object_key(cause, report.snapshot)
+    # A repeated sentence in two tasks is not sufficient to merge their independent missing inputs.
+    matching = {u.part or ":".join(u.id.split(":")[:2]) for u in report.snapshot.units if u.id.startswith("task:") and cause.anchor.quote in u.text}
+    section = next(iter(matching)) if len(matching) == 1 else source.part or source.id
+    signature = "\0".join((cause.kind, cause.subject, section, cause.anchor.quote))
+    return "cause:" + hashlib.sha256(signature.encode()).hexdigest()[:20]
+
+
+def identity_gaps(report: Evaluation, verdicts: list[Verdict]) -> list[dict[str, object]]:
+    """Expose ambiguous shared anchors without claiming duplicates or changing observed group counts."""
+    buckets: dict[tuple[str, str, str], list[Verdict]] = {}
+    for verdict in verdicts:
+        cause = verdict.cause
+        if (verdict.criterion > 40 or verdict.state != "assessed" or verdict.mark not in {-1, 0}
+                or not verdict.evidence_valid or not cause or not cause.exclusive
+                or cause.kind in {"other", "unknown_input", "environment"}):
+            continue
+        scope = task_scope(cause.anchor, report.snapshot)
+        if scope:
+            buckets.setdefault((cause.kind, scope, cause.anchor.quote), []).append(verdict)
+    gaps: list[dict[str, object]] = []
+    for (kind, scope, quote), members in sorted(buckets.items()):
+        causes = [v.cause for v in members if v.cause is not None]
+        if len({c.subject for c in causes}) < 2:
+            continue
+        # Proven object references already distinguish or unify these observations; no ambiguity remains.
+        if all(c.object_ref is not None and object_key(c, report.snapshot) for c in causes):
+            continue
+        criteria = sorted({v.criterion for v in members})
+        if len(criteria) < 2:
+            continue
+        canonical_units = sorted(u.id for u in report.snapshot.units
+                                 if u.id.startswith(scope + ":") and quote in u.text)
+        unit = canonical_units[0] if canonical_units else min(c.anchor.unit for c in causes)
+        signature = "\0".join((kind, scope, quote))
+        gaps.append({"id": "binding:" + hashlib.sha256(signature.encode()).hexdigest()[:20],
+                     "status": "ambiguous_object_binding", "criteria": criteria, "scope": scope, "kind": kind,
+                     "anchor": Evidence(unit=unit, quote=quote).model_dump(),
+                     "reason": "У отдельных замечаний совпадает дословный якорь и область задания, но общий объект причины "
+                               "не подтверждён. Это неоднозначность привязки, а не доказанные дубли; группы и оценки не изменены."})
+    return gaps
 
 
 def mentions(path: str, text: str) -> bool:
@@ -58,7 +114,7 @@ def grouped(report: Evaluation, verdicts: list[Verdict]) -> list[Finding]:
     for verdict in problems:
         matched = [f.path for f in missing if tied_to_missing(verdict,f,report)]
         # Multiple missing inputs remain separate causes; no inferred common parent-folder cause.
-        for key in matched or [f"criterion:{verdict.criterion}"]:
+        for key in matched or [cause_key(verdict, report) or f"criterion:{verdict.criterion}"]:
             buckets.setdefault(key,[]).append(verdict)
     found: list[Finding] = []
     for key,members in buckets.items():
@@ -72,6 +128,15 @@ def grouped(report: Evaluation, verdicts: list[Verdict]) -> list[Finding]:
                 title=f"Не выдан необходимый файл: {key}",level=level,basis="missing_dependency",criteria=criteria,
                 reason="Отсутствие файла подтверждено описью. Связанные критерии описывают последствия этой зависимости, а не отдельные штрафы.",
                 suggestion="Добавьте требуемый файл или исправьте ссылку и команду в инструкции. После правки перепроверьте связанные критерии.",evidence=evidence))
+        elif key.startswith("cause:") and len(criteria) > 1:
+            member = members[0]
+            assert member.cause is not None
+            identity = member.cause.object_ref
+            title = identity.quote if identity else member.cause.subject
+            anchors = [member.cause.anchor, *([identity] if identity and identity != member.cause.anchor else [])]
+            found.append(Finding(id=key, title=f"Общая причина: {title}", level=level,
+                                 basis="shared_cause", criteria=criteria, reason=member.reason,
+                                 suggestion=member.suggestion, evidence=anchors, observations=members))
         else:
             member = members[0]
             criterion = next(c for c in report.profile.criteria if c.number == member.criterion)

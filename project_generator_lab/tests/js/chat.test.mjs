@@ -13,6 +13,43 @@ function withRun(js) {
   return js;
 }
 
+test('approved concept with no content draft shows the start step without reading a missing handoff', () => {
+  for (const version of ['0.11', '0.14', '1.0']) {
+    const js = withRun(page());
+    js('S').content = {id: 'r1', exists: false, content_version: version,
+      next_step: {action: 'start', button: 'Начать писать контент', title: 'Начать писать контент',
+        text: 'Замысел согласован.', route: 'Стиль → задания → проверка'}};
+    const node = js('Content').nextStep();
+    assert.match(node.textContent, /Начать писать контент/);
+    assert.equal(node.byClass('generation-panel').length, 0);
+    assert.equal(js('Content').active(), false);
+  }
+});
+
+test('an existing modern draft keeps its generation settings and defaults for earlier saved settings', () => {
+  for (const generation of [undefined, {variety: 'expressive', temperature: 0.35}]) {
+    const js = withRun(page());
+    js('S').content = {id: 'r1', exists: true, content_version: '0.14', handoff: {generation},
+      next_step: {action: 'write_style', button: 'Подготовить стиль', title: 'Подготовить стиль', text: '', route: ''}};
+    const node = js('Content').nextStep();
+    const panel = node.byClass('generation-panel')[0];
+    assert.ok(panel);
+    const selected = panel.byTag('option').find((option) => option.selected);
+    assert.equal(selected.value, generation?.variety || 'balanced');
+    assert.equal(panel.byTag('input').find((input) => input.getAttribute('aria-label') === 'Температура').value,
+      generation?.temperature ?? '');
+  }
+});
+
+test('legacy content without generation preferences still shows its next step without new settings', () => {
+  const js = withRun(page());
+  js('S').content = {id: 'r1', exists: true, content_version: '0.10', handoff: {},
+    next_step: {action: 'write_style', button: 'Подготовить стиль', title: 'Подготовить стиль', text: '', route: ''}};
+  const node = js('Content').nextStep();
+  assert.match(node.textContent, /Подготовить стиль/);
+  assert.equal(node.byClass('generation-panel').length, 0);
+});
+
 test('outcomes are named by their wording, numbers that are not outcomes stay as written', () => {
   const js = page();
   const expand = js('expandOutcomes');

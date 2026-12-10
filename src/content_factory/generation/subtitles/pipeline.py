@@ -1,11 +1,16 @@
 """Shared subtitle primitives: audio extraction, Whisper transcription and SRT/VTT rendering."""
 
+import logging
+import math
 import os
 import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import urlsplit
+
+logger = logging.getLogger(__name__)
 
 # Коды языков для Whisper (ISO 639-1)
 WHISPER_LANGUAGE_MAP = {
@@ -15,6 +20,18 @@ WHISPER_LANGUAGE_MAP = {
     "uz": "uz",
     "tg": "tg",  # таджикский может не быть, fallback на auto
 }
+
+
+class SubtitleTimingError(RuntimeError):
+    """ASR returned speech without usable subtitle timestamps."""
+
+
+def _resolve_asr_model(base_url: str, language: str | None) -> str:
+    """Use the verified timestamp-capable Russian STT route on Polza."""
+    if urlsplit(base_url).hostname == "polza.ai" and language == "ru":
+        # Polza's Whisper routes currently reject verbose_json despite their catalog.
+        return os.getenv("POLZA_AI_ASR_MODEL", "").strip() or "ai-sage/gigaam-v3-diarize"
+    return "whisper-1"
 
 
 def _seg_field(seg, key: str, default=None):
@@ -170,9 +187,11 @@ def transcribe(
         lang = WHISPER_LANGUAGE_MAP.get(source_language.lower(), source_language.lower())
         if lang == "tg":
             lang = None
+    model = _resolve_asr_model(str(getattr(client, "base_url", "")), lang)
+    logger.info("Subtitle ASR request model=%s language=%s format=verbose_json", model, lang or "auto")
     with open(audio_path, "rb") as f:
         create_kwargs = {
-            "model": "whisper-1",
+            "model": model,
             "file": f,
             "response_format": "verbose_json",
         }
@@ -180,12 +199,15 @@ def transcribe(
             create_kwargs["language"] = lang
         response = client.audio.transcriptions.create(**create_kwargs)
     segments: list[dict] = []
-    for seg in getattr(response, "segments", []):
+    for seg in getattr(response, "segments", None) or []:
         start = float(_seg_field(seg, "start", 0.0) or 0.0)
         end = float(_seg_field(seg, "end", 0.0) or 0.0)
         text_val = _seg_field(seg, "text", "") or ""
         text = str(text_val).strip()
+        # Never manufacture zero-length cues or pass invalid ASR timestamps to rendering.
+        if text and (not math.isfinite(start) or not math.isfinite(end) or start < 0 or end <= start):
+            raise SubtitleTimingError("Распознавание вернуло некорректные таймкоды субтитров")
         segments.append({"start": start, "end": end, "text": text})
     if not segments and getattr(response, "text", None):
-        segments = [{"start": 0.0, "end": 0.0, "text": str(getattr(response, "text", "") or "").strip()}]
+        raise SubtitleTimingError("Распознавание вернуло текст без таймкодов; субтитры не созданы")
     return segments

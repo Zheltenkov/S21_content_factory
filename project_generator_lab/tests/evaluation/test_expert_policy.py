@@ -9,12 +9,13 @@ from project_generator_lab.core.llm import ModelUnavailable
 from project_generator_lab.evaluation import engine, store
 from project_generator_lab.evaluation.models import EvaluationBatch, Evidence, ModelVerdict
 from project_generator_lab.evaluation.policy import presentation, summary
-from project_generator_lab.tests.evaluation.test_evaluation import Evaluator, report_for
+from project_generator_lab.tests.evaluation.test_evaluation import Evaluator, confirm_distribution, report_for
 from project_generator_lab.tests.evaluation.test_evaluation import draft as draft  # noqa: F401
 
 
 def finished_base(draft):
-    report = report_for(draft)
+    # A truly complete scored baseline includes known distribution, independent of the expert review state.
+    report = confirm_distribution(report_for(draft))
     for verdict in report.verdicts[:40]:
         verdict.state, verdict.mark, verdict.confirmed_blocker = "assessed", 1, False
     report.state = "complete"

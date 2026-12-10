@@ -29,6 +29,10 @@ def build(draft: ContentDraft, context: Context, approved_files: list[str] | Non
     units = [Unit(id="handoff", title="Согласованный замысел и входы", kind="inputs", text=json.dumps(handoff, ensure_ascii=False)),
              *context.units]
     notes = list(context.limitations)
+    for message in draft.messages:
+        if message.role == "methodologist" and message.kind == "repair_clarification":
+            units.append(Unit(id=f"clarification:{message.id}", title="Уточнение методолога с источником", kind="inputs",
+                              text="Дополнительные сведения методолога. Адрес без текста не означает чтение документа или проверку среды.\n" + message.text))
     if not context.full_sources:
         for i, source in enumerate(draft.handoff.sources):
             units.append(Unit(id=f"source:{i}", title=source.name, kind="inputs", text=source.text))
@@ -61,20 +65,32 @@ def build(draft: ContentDraft, context: Context, approved_files: list[str] | Non
         notes.append(f"Не удалось собрать выдаваемый комплект: {type(error).__name__}.")
     inventory(draft, files, units, approved_files)
     # Store genuine handoff facts separately from generated content; an empty input is never inferred.
-    inputs = Inputs(origin="generator", package_kind="student")
+    # The exporter serves the methodologist's authoring bundle, not a verified student publication.
+    inputs = Inputs(origin="generator", package_kind="author")
+    delivery_policy = Unit(id="input:delivery_policy", title="Назначение файлов авторского комплекта", kind="inputs",
+        text="Архив подготовлен для методолога. README, учебные материалы и заготовки предназначены участнику "
+             "по стандартному договору проекта. Чек-лист предназначен проверяющему; его наличие в авторском ZIP "
+             "не подтверждает выдачу учащемуся и не гарантирует приватность. Фактические получатель и момент "
+             "доступа к чек-листу должны быть подтверждены отдельно.")
+    units.append(delivery_policy)
     for field, value in (("outcomes", json.dumps(draft.handoff.outcomes, ensure_ascii=False) if draft.handoff.outcomes else ""),
-                         ("audience", draft.handoff.audience), ("prerequisites", draft.handoff.start_level),
+                         ("audience", draft.handoff.audience),
+                         ("prerequisites", "\n".join(filter(None, [draft.handoff.start_level, draft.handoff.start_skills]))),
                          ("workload", str(draft.handoff.hours) if draft.handoff.hours else ""), ("format", draft.handoff.format)):
         if value:
             setattr(inputs, field, Fact(state="confirmed", value=value, sources=["handoff"]))
     if context.curriculum_available:
         inputs.curriculum = Fact(state="confirmed", value="УП передан в контексте", sources=[u.id for u in context.units] or ["handoff"])
     if files:
-        inputs.distribution = Fact(state="confirmed", value="Фактически собранный комплект участника", sources=["inventory"])
+        inputs.distribution = Fact(state="declared", value="Назначение файлов авторского комплекта; доступ участника к чек-листу неизвестен",
+                                   sources=[delivery_policy.id])
     if approved_files is not None:
         inputs.approved_files = Fact(state="confirmed", value=json.dumps(approved_files, ensure_ascii=False), sources=["inventory"])
-    inputs.files = {f.path: FileRole(purpose="scaffold" if f.role == "scaffold" else "instructions" if f.path in {"README.md", "check-list.yml"} else "input",
-                                   delivery="issued", basis="manifest", sources=[f"inventory:{f.path}"]) for f in files}
+    inputs.files = {f.path: FileRole(
+        purpose="reviewer" if f.path == "check-list.yml" else "scaffold" if f.role == "scaffold"
+                else "instructions" if f.path == "README.md" else "input",
+        delivery="unknown" if f.path == "check-list.yml" else "issued", basis="declaration",
+        sources=[delivery_policy.id]) for f in files}
     bind(files, units, inputs, [t.number for t in draft.handoff.tasks if t.optional])
     units.append(inputs.unit())
     expected_tasks = {t.number for t in draft.handoff.tasks}

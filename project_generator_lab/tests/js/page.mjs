@@ -44,7 +44,7 @@ export function page({dom = false} = {}) {
     fetch: async () => { throw new Error('no network in tests'); },
   });
   // Loaded in the page's order; chat.js ends by starting the page, which needs the real DOM: not here.
-  for (const name of ['content.js', 'chat.js']) {
+  for (const name of ['chat-review.js', 'content.js', 'chat.js']) {
     const source = readFileSync(new URL(name, STATIC), 'utf8');
     vm.runInContext(name === 'chat.js' ? source.replace(/\ninit\(\);\s*$/, '\n') : source, context, {filename: name});
   }

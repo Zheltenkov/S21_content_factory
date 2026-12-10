@@ -44,7 +44,7 @@ const GROUPS = [
 
 const S = {
   config: null, ns: 's21.project-lab.v1', thread: null, runs: {}, curriculum: null, planFile: null, planTurn: 0, rowId: '', materials: [],
-  outcomes: [''], legacy: {direction: '', program: ''}, uploads: 0, poll: null, tab: 'fields', sending: false,
+  outcomes: [''], rowDrafts: {}, legacy: {direction: '', program: ''}, uploads: 0, poll: null, tab: 'fields', sending: false,
   pendingText: '', pendingNote: '', editing: null, fieldEdit: null, budget: null, open: new Map(), workloadTimer: null,
   content: null,  // the content draft of the approved version (static/content.js), or its start step
 };
@@ -226,15 +226,42 @@ function countMore() {
   $('#moreCount').textContent = `заполнено ${filled} из ${MORE_FIELDS.length}`;
 }
 function saveIntake() {
-  store.set('chat-draft', {brief: readBrief(), curriculum: S.curriculum, rowId: S.rowId, materials: S.materials});
+  const brief = readBrief();
+  if (S.curriculum && S.rowId) {
+    // Keep the raw controls as well: trimming for the generation request must not alter the author's draft.
+    const values = {...brief, skillsTab: S.curriculum.skills_tab || '', outcomeInputs: [...S.outcomes]};
+    for (const name of TEXT_FIELDS) values[name] = field(name).value;
+    values.outcomes = S.outcomes.join('\n');
+    const key = rowDraftKey();
+    S.rowDrafts[key] = values;
+    // Separate records keep edits to other rows safe when a second tab saves, or this row starts generation.
+    store.set(key, values);
+  }
+  store.set('chat-draft', {brief, curriculum: S.curriculum, rowId: S.rowId, materials: S.materials});
+}
+function rowDraftKey() { return `intake-row.${JSON.stringify([S.curriculum.sha256, S.rowId])}`; }
+function savedRowDraft() {
+  const key = rowDraftKey();
+  return store.get(key, S.rowDrafts[key]);
 }
 function restoreIntake() {
   const saved = store.get('chat-draft', null);
   if (!saved) { renderOutcomes(); countMore(); return; }
   S.curriculum = saved.curriculum || null; S.rowId = saved.rowId || ''; S.materials = saved.materials || [];
-  renderCurriculum(false); fillBrief(saved.brief || {}); renderMaterials(); refreshIntakeWorkload();
+  renderCurriculum(false); fillBrief(saved.brief || {});
+  if (selectedRow()) {
+    const raw = savedRowDraft();
+    if (raw) {
+      fillBrief(raw);
+      if (raw.outcomeInputs) { S.outcomes = [...raw.outcomeInputs]; renderOutcomes(); }
+    }
+    saveIntake();  // Migrate the active row of an older, single-brief draft before the first switch.
+  }
+  renderMaterials(); refreshIntakeWorkload();
 }
 function clearIntake() {
+  if (selectedRow()) store.set(rowDraftKey(), null);
+  S.rowDrafts = {};
   form().reset(); S.curriculum = null; S.planFile = null; S.rowId = ''; S.materials = []; S.outcomes = ['']; S.legacy = {direction: '', program: ''};
   $('#levelSource').hidden = true; renderCurriculum(false); renderMaterials(); renderOutcomes(); syncGroup(); syncSampling(); countMore();
   notify(''); $('#intakeWorkload').hidden = true; store.set('chat-draft', null);
@@ -356,11 +383,19 @@ function applyRow() {
   // bonus: the skills tab of the passport gives the project a bonus part, so the plan expects bonus tasks. A plan read
   // without a skills tab knows nothing of a bonus — the box stays as the methodologist left it.
   const known = S.curriculum && S.curriculum.skills_tab ? {bonus: Boolean(row.bonus)} : {};
-  fillBrief({title: row.title, description: rowDescription(row), outcomes: row.outcomes, skills: row.skills, ...known, audience: row.audience,
+  const defaults = {title: row.title, description: rowDescription(row), outcomes: row.outcomes, skills: row.skills, ...known, audience: row.audience,
     start_level: level, start_skills: '', tools: joinUnique(row.tools, row.software), storytelling: row.storytelling,
     storytelling_type: row.storytelling_type || (row.storytelling ? 'sjm' : 'none'), format: /групп|group/i.test(row.format) ? 'group' : 'individual',
     group_size: Number(row.group_size) > 1 ? Number(row.group_size) : '', hours: Number(String(row.hours).replace(',', '.')) || '',
-    references: row.materials, repository: row.repository || '', student_result: '', checking: row.checking || '', constraints: '', output_package: '', notes: '', tasks_count: ''});
+    references: row.materials, repository: row.repository || '', student_result: '', checking: row.checking || '', constraints: '', output_package: '', notes: '', tasks_count: ''};
+  const saved = savedRowDraft();
+  if (saved) for (const key of Object.keys(defaults)) {
+    // Another skills sheet can supply different skills and bonus flags for the same row.
+    if (['skills', 'bonus'].includes(key) && saved.skillsTab !== (S.curriculum.skills_tab || '')) continue;
+    if (Object.hasOwn(saved, key)) defaults[key] = saved[key];
+  }
+  fillBrief(defaults);
+  if (saved?.outcomeInputs) { S.outcomes = [...saved.outcomeInputs]; renderOutcomes(); }
   $('#levelSource').hidden = !row.audience;
   $('#levelSource').textContent = row.audience ? `В УП: «${row.audience}» — ${level ? 'проверьте выбор' : 'выберите уровень'}` : '';
   saveIntake(); refreshIntakeWorkload();
@@ -1313,9 +1348,15 @@ async function init() {
   updateStart();
   renderRecent();
   pruneRecent();
-  const id = new URLSearchParams(location.search).get('thread');
+  // Opening the chat canonicalizes the URL; capture the report's run before that happens.
+  const query = new URLSearchParams(location.search);
+  const id = query.get('thread');
   if (id) {
-    try { await openThread(id); return; } catch (error) { notify(`Диалог недоступен: ${error.message}`); }
+    try {
+      await openThread(id);
+      ProjectReview.openFromReport(query.get('review'));
+      return;
+    } catch (error) { notify(`Диалог недоступен: ${error.message}`); }
   }
   showIntake();
   restoreIntake();

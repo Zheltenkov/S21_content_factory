@@ -5,6 +5,7 @@ project with one defect put into it at a time, and has to name each."""
 
 import io
 import json
+import sys
 import zipfile
 
 import pytest
@@ -274,6 +275,7 @@ def test_a_quest_is_asked_for_its_line_and_its_question(tmp_path):
     assert "строка «Сдать:» квеста" in line and "«что делать» у квеста — строка «Получен Quest N.»" in line
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="A literal pipe in a POSIX project directory cannot be created on Windows")
 def test_the_report_says_what_was_measured_what_was_not_and_every_finding(tmp_path):
     sound = code_layer.measure(repository.read(written(tmp_path / "LIB|1", files={"materials/model.sql": "CREATE TABLE book (id int);\n", "misc/a.png": b"\x89PNG"})))
     spoiled = code_layer.measure(repository.read(written(tmp_path / "LIB2", checklist=None, names=("README.md", "check-list.yml"),

@@ -144,7 +144,7 @@ def transcribe_ru_whisper(
     progress_callback: Callable[[str], None] | None = None,
 ) -> list[dict]:
     """
-    Транскрипция аудио через OpenAI Whisper API (whisper-1), язык ru.
+    Транскрипция аудио через совместимый ASR API с таймкодами, язык ru.
     Возвращает сегменты с полями id, start, end, text.
     """
     if progress_callback:
@@ -167,20 +167,12 @@ def transcribe_ru_whisper(
         ]
     if DEBUG_SUBTITLES_LOG and segments:
         logger.info(
-            "ASR segments (whisper-1, count=%d): %s",
+            "ASR segments (count=%d): %s",
             len(segments),
             json.dumps(segments[:15], ensure_ascii=False),
         )
     merged = _deduplicate_segments(segments)
-    # Сдвигаем только первый сегмент на 4 секунды от начала видео,
-    # остальные оставляем как есть, корректно смещая и конец.
-    if merged:
-        first = merged[0]
-        first_start = float(first.get("start", 0.0))
-        delay = 4.0 - first_start
-        if delay > 0:
-            first["start"] = first_start + delay
-            first["end"] = float(first.get("end", first_start))
+    # Keep ASR timestamps: delaying only the first start could put it after its end.
     for i, m in enumerate(merged, 1):
         m["id"] = i
     return merged
@@ -303,6 +295,9 @@ def translate_segments_llm(
     if target_lang == "ru":
         return [{"id": s.get("id", i), "start": s["start"], "end": s["end"], "text": (s.get("text") or "").strip()} for i, s in enumerate(segments, 1)]
     profile = get_translation_language_profile(target_lang)
+    from content_factory.translation.model_routing import translation_model_client
+
+    llm_client = translation_model_client(llm_client, target_lang)
     target_lang_name = profile.prompt_label
     style_hints = {
         "en": "Пиши естественным современным английским, простыми и ясными предложениями, без кальки и тяжеловесных конструкций.",
@@ -322,7 +317,8 @@ def translate_segments_llm(
         f"Письменность: {profile.script_instruction}. "
         "Сохраняй структуру: НЕЛЬЗЯ менять количество элементов, объединять или разбивать сегменты, менять id. "
         f"Переводишь с русского на {target_lang_name}. {extra_hint} "
-        "Ответ ДОЛЖЕН быть строго JSON-массивом длины N, где N = количеству сегментов во входе. "
+        'Ответ ДОЛЖЕН быть строго JSON-объектом {"segments": [...]}; массив segments имеет длину N, '
+        "где N = количеству сегментов во входе. "
         "Каждый элемент массива — объект вида {\"id\": <number>, \"text\": <string>}. "
         "Поле \"id\" в ответе должно совпадать с id соответствующего сегмента во входе. "
         "Переводи только поле text_ru, поля context_before/context_after используй только как контекст. "
@@ -357,7 +353,7 @@ def translate_segments_llm(
         user = (
             f"Переведи субтитры на {target_lang_name}. "
             f"Соблюдай письменность целевого языка: {profile.script_instruction}. "
-            "Верни ТОЛЬКО JSON-массив длины N, где N = количеству сегментов во входе. "
+            'Верни ТОЛЬКО JSON-объект {"segments": [...]}, где длина массива segments равна количеству входных сегментов. '
             "Каждый элемент массива: {\"id\": <number>, \"text\": \"...\"}. "
             "Количество элементов и id должны в точности совпадать с входными сегментами. "
             "Переводи только поле text_ru; context_before/context_after не переводи, используй только для понимания смысла.\n\n"
@@ -393,7 +389,7 @@ def translate_segments_llm(
             translated: dict[int, str] = {
                 int(item["id"]): str(item.get("text", "")).strip()
                 for item in data
-                if isinstance(item, dict) and "id" in item
+                if isinstance(item, dict) and "id" in item and isinstance(item.get("text"), str) and item["text"].strip()
             }
             if profile.expected_script == "latin" and DEBUG_SUBTITLES_LOG:
                 cyrillic_issues = [text for text in translated.values() if CYRILLIC_RE.search(text or "")]
@@ -449,7 +445,10 @@ def translate_segments_llm(
                         items = _normalize_translate_response(obj)
                         if items and isinstance(items[0], dict):
                             obj = items[0]
-                        translated[mid] = str(obj.get("text", "")).strip()
+                        text = obj.get("text")
+                        if not isinstance(text, str) or not text.strip():
+                            raise ValueError("Translate API returned no translated text for fill-missing")
+                        translated[mid] = text.strip()
                     except Exception as e_fill:
                         if DEBUG_SUBTITLES_LOG:
                             logger.warning(
@@ -522,9 +521,12 @@ def translate_segments_llm(
                         items = _normalize_translate_response(obj)
                         if items and isinstance(items[0], dict):
                             obj = items[0]
+                        text = obj.get("text")
+                        if not isinstance(text, str) or not text.strip():
+                            raise ValueError("Translate API returned no translated text")
                         result[idx] = {
                             **segments[idx],
-                            "text": str(obj.get("text", "")).strip(),
+                            "text": text.strip(),
                         }
                     except Exception:
                         # В самом жёстком fallback'е оставляем оригинальный русский текст,

@@ -29,7 +29,12 @@ from pydantic import BaseModel, ConfigDict, ValidationInfo, model_validator
 # 5 (29.10.2026): a run keeps that the methodologist kept more hours than one project holds (Run.hours_kept).
 # 6: source precedence, durable clarification resolutions and project writing preferences.
 # 7: evaluation resource dependencies, history warnings and failed-call accounting.
-STORED_SCHEMA = 7
+# 8: evidence correction audit, grounded cause anchors and source-bound repair clarifications.
+# 9: source-bound environment/grading judgments and explanations of model citation repairs.
+# 10: resumable per-claim review states, exact reviewer visibility and task/checklist comparison.
+# 11: source-bound cause objects and checkpointed task-contract preservation during generation.
+# 12: chat proposals can refer to a specific finding in a versioned 1–56 report.
+STORED_SCHEMA = 12
 
 
 class Contract(BaseModel):

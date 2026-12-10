@@ -5,6 +5,8 @@ model for the rest) → theory and introduction → the whole text → critics �
 the step computed here, and the server refuses a chip that no longer matches the state.
 """
 
+import hashlib
+
 from .handoff import STYLE_NAMES
 from .models import PRESENTATIONS, TITLE_CHOICES, ContentDraft, ContentMessage, Summary, other
 
@@ -110,11 +112,31 @@ def numbers(values: list[int]) -> str:
     return "задания " + ", ".join(map(str, values))
 
 
+def bundle_written(draft: ContentDraft) -> bool:
+    """A batch can be agreed as a whole only once every planned part actually exists."""
+    return bool(draft.summary and draft.theory and draft.frame and draft.handoff.tasks and not missing_tasks(draft)
+                and (not draft.styled() or draft.style) and (not draft.plans_theory() or draft.theory_plan)
+                and all(m.status != "planned" and m.content.strip() for m in draft.materials))
+
+
+def bundle_revision(draft: ContentDraft) -> str:
+    """Bind approval to the exact editable parts and their statuses, including the checklist and style text."""
+    fields = {"handoff", "summary", "theory", "frame", "tasks", "materials", "style", "theory_plan", "checklist"}
+    return hashlib.sha256(draft.model_dump_json(include=fields).encode()).hexdigest()
+
+
 def next_step(draft: ContentDraft | None, blocks: list[str] | None = None) -> dict[str, object]:
     step: dict[str, object] = {"action": None, "number": None, "button": "", "title": "", "text": "", "route": ROUTE,
-                               "edit_hint": "", "alternatives": []}
+                               "edit_hint": "", "alternatives": [], "project_review": False, "bundle_written": False}
     if draft is None:
         return {**step, **START}
+    # Keep the review of the whole project reachable while a later edit is awaiting approval.
+    written = bundle_written(draft)
+    step["bundle_written"] = written
+    whole = bool(draft.review or draft.assembled_at or any(m.part == "full" for m in draft.messages) or written)
+    step["project_review"] = whole
+    if draft.batch_prepared and written and not draft.busy and not latest_pending(draft):
+        step["bundle_revision"] = bundle_revision(draft)
     if not draft.plans_theory():
         step["route"] = ROUTE_BEFORE_PLAN if draft.styled() else ROUTE_BEFORE_STYLES
     if draft.busy:
@@ -136,16 +158,18 @@ def next_step(draft: ContentDraft | None, blocks: list[str] | None = None) -> di
                 "text": "Сюжет на карточке написан для прежнего стиля. Напишу его заново для выбранного — или оставьте как есть, "
                         "если он подходит.",
                 "edit_hint": "Что поменять в стиле или сюжете…",
-                "alternatives": [{"action": "approve_style", "button": "Сюжет подходит и так — предложить название и аннотацию"},
+                "alternatives": [{"action": "approve_style", "button": "Согласовать текущий сюжет" if draft.summary else
+                                  "Сюжет подходит и так — предложить название и аннотацию"},
                                  {"action": "switch_style", "button": f"Вернуть стиль «{STYLE_NAMES[another]}»"}]}
     if draft.style and draft.style.status == "draft":
         another = other(draft.style.profile)
         asked = (" На вопросы по сюжету ответьте в чате: я впишу ответы в сюжет. Без ответов напишу по своим допущениям."
                  if draft.style.questions else "")
-        return {**step, "action": "approve_style", "button": "Стиль подходит — предложить название и аннотацию",
+        prompt = ("Проверьте сюжет и его связь с заданиями проекта." if draft.summary
+                  else "Проверьте, как я понял сюжет: по нему будут написаны все части.")
+        return {**step, "action": "approve_style", "button": "Согласовать стиль" if draft.summary else "Стиль подходит — предложить название и аннотацию",
                 "title": "Стиль проекта предложен",
-                "text": "Проверьте, как я понял сюжет: по нему будут написаны все части. Стиль можно сменить кнопкой или словами, "
-                        "сюжет — поправить в чате." + asked,
+                "text": prompt + " Стиль можно сменить кнопкой или словами, сюжет — поправить в чате." + asked,
                 "edit_hint": "Что поменять в стиле или сюжете…",
                 "alternatives": [{"action": "switch_style", "button": f"Сменить стиль на «{STYLE_NAMES[another]}»"}]}
     if draft.summary is None:
@@ -154,6 +178,10 @@ def next_step(draft: ContentDraft | None, blocks: list[str] | None = None) -> di
     if draft.summary.status == "draft":
         chips = title_chips(draft.summary)
         choose = "Название — одно из предложенных: другое ставится кнопкой, своё — словами в чате. " if chips else ""
+        if draft.tasks:
+            return {**step, "action": "approve_summary", "button": "Согласовать название и аннотацию", "title": "Название и аннотация готовы",
+                    "text": choose + "Проверьте название и аннотацию в контексте готовых заданий.",
+                    "edit_hint": "Что поменять в названии или аннотации…", "alternatives": chips}
         return {**step, "action": "approve_summary", "button": "Название и аннотация подходят — писать задание 1",
                 "title": "Название и аннотация готовы",
                 "text": choose + "Нужна правка — напишите, что поменять. Если всё верно — пишу задание 1 с пояснением, почему оно такое: "
@@ -166,21 +194,33 @@ def next_step(draft: ContentDraft | None, blocks: list[str] | None = None) -> di
             return {**step, "action": "write_task", "number": n, "button": f"Написать задание {n}",
                     "title": "Название согласовано" if i == 0 else f"Задание {order[i - 1]} согласовано",
                     "text": "Первое задание станет образцом для остальных." if i == 0 else "Пишу следующее задание по образцу первого."}
-        after = f"писать задание {order[i + 1]}" if i + 1 < len(order) else "как подать теорию" if draft.plans_theory() else "теория и введение"
+        # A later task or a theory draft can already exist after a batch or an edit.
+        if i + 1 < len(order):
+            following = order[i + 1]
+            after = "" if draft.task(following) else f"писать задание {following}"
+        else:
+            after = "" if draft.theory or draft.theory_plan else "как подать теорию" if draft.plans_theory() else "теория и введение"
         if task.status == "draft":
             needs = task_materials(draft, n, "planned")
             follow = f"материалы к нему ({len(needs)})" if needs else after
+            if not needs and task_materials(draft, n, "draft"):
+                follow = "согласовать материалы"
             text = ("Сверьте задание с пояснением «Почему такое задание»: какой пункт замысла и ОР оно реализует, почему сдача "
                     "это доказывает, что участник решает сам и как проверит пир. Пояснение пишет та же модель — "
                     "проверяйте само задание по замыслу, а не убедительность пояснения.")
-            if i == 0 and len(order) > 1:
+            if i == 0 and len(order) > 1 and len(draft.tasks) == 1:
                 text += " Остальные задания пойдут по этому образцу."
-            return {**step, "action": "approve_task", "number": n, "button": f"Задание {n} подходит — {follow}",
+            return {**step, "action": "approve_task", "number": n, "button": f"Задание {n} подходит — {follow}" if follow else f"Согласовать задание {n}",
                     "title": f"Задание {n} готово", "text": text, "edit_hint": f"Что поменять в задании {n}…"}
         if task_materials(draft, n, "planned"):
             return {**step, "action": "write_materials", "number": n, "button": f"Подготовить материалы к заданию {n}",
                     "title": f"Задание {n} согласовано", "text": "Готовлю файлы, без которых задание не сделать."}
-        if task_materials(draft, n, "draft"):
+        if files := task_materials(draft, n, "draft"):
+            if whole or not after:
+                return {**step, "action": "approve_materials", "number": n,
+                        "button": f"Согласовать {files[0]}" if len(files) == 1 else f"Согласовать материалы задания {n} ({len(files)})",
+                        "title": f"Материалы задания {n} ожидают согласования", "text": "Проверьте файлы: " + ", ".join(files) + ".",
+                        "edit_hint": f"Что поменять в материалах задания {n}…"}
             return {**step, "action": "approve_materials", "number": n, "button": f"Материалы к заданию {n} подходят — {after}",
                     "title": f"Материалы к заданию {n} готовы",
                     "text": "Проверьте, что в файлах те же люди, числа и сроки, что в задании, что это сырьё для работы, а не ответ, "
@@ -230,12 +270,18 @@ def next_step(draft: ContentDraft | None, blocks: list[str] | None = None) -> di
     if blocks:
         return {**step, "title": "Перед переносом в README нужно поправить", "text": " ".join(blocks) + " Напишите в чат, что изменить.",
                 "alternatives": [{"action": "run_review", "button": "Проверить критиками ещё раз"}]}
-    again = [{"action": "run_review", "button": "Проверить критиками ещё раз"}, *links_chip(draft), *excerpt_chip(draft)]
+    resources = [*links_chip(draft), *excerpt_chip(draft)]
+    if review_stale(draft):
+        # Author review is an explicit model call. Approving a file must never start it.
+        alternatives = [] if draft.assembled_at else [{"action": "assemble", "button": "Собрать текущую версию без повторной проверки критиками"}]
+        return {**step, "action": "run_review", "button": "Проверить новую версию критиками", "title": "Проект изменился после рецензии",
+                "text": "Текст менялся после проверки критиками. Перед сборкой предложите критикам прочитать текущую версию.",
+                "alternatives": [*alternatives, *resources]}
+    again = [{"action": "run_review", "button": "Проверить критиками ещё раз"}, *resources]
     if not draft.assembled_at:
-        stale = " Текст менялся после проверки критиками — при желании проверьте ещё раз." if review_stale(draft) else ""
         return {**step, "action": "assemble", "button": "Перенести в README и чек-лист", "title": "Критики высказались",
                 "text": "Учтите замечания критиков, которые считаете верными: кнопка «Учесть» у замечания превратит его в правку. "
-                        "Затем код перенесёт текст в README.md и check-list.yml по шаблону школы — модель в этом не участвует." + stale,
+                        "Затем код перенесёт текст в README.md и check-list.yml по шаблону школы — модель в этом не участвует.",
                 "alternatives": again}
     return {**step, "title": "README и чек-лист готовы",
             "text": "Файлы собираются из текущего черновика: после правок в чате достаточно скачать их снова.",

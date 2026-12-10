@@ -84,6 +84,23 @@ class Evidence(Contract):
     quote: str = Field(min_length=8, max_length=1800)
 
 
+class Cause(Contract):
+    """A model-proposed cause, accepted only with a literal, unambiguous source anchor."""
+    kind: Literal["missing_support", "requirement_gap", "conflicting_rules", "unknown_input", "environment", "other"]
+    subject: str = Field(min_length=3, max_length=300)
+    anchor: Evidence
+    exclusive: bool = False
+    # A separately bound, narrow object identity; labels and action quotes may vary across criteria.
+    object_ref: Evidence | None = None
+
+
+class ContextBasis(Contract):
+    """Distinguish a documented contradiction from an assumed external convention."""
+    kind: Literal["project_contradiction", "external_rule", "unknown"]
+    rule: Evidence | None = None
+    observation: Evidence | None = None
+
+
 class Verdict(Contract):
     criterion: int = Field(ge=1, le=56)
     state: State = "pending"
@@ -96,6 +113,10 @@ class Verdict(Contract):
     evidence_valid: bool = True
     dependency: str = ""
     reused: bool = False
+    cause: Cause | None = None
+    critical_review: Literal["not_requested", "confirmed", "local", "unverified"] = "not_requested"
+    context_basis: ContextBasis | None = None
+    delivery_claims: list[str] = Field(default_factory=list, max_length=20)
 
 
 class OutcomeMapping(Contract):
@@ -119,6 +140,8 @@ class ModelVerdict(Contract):
     checked_answer_error: bool = False
     # Only files whose exposure to learners is essential to this judgment, not every cited file.
     delivery_claims: list[str] = Field(default_factory=list, max_length=20)
+    cause: Cause | None = None
+    context_basis: ContextBasis | None = None
 
 
 class EvidenceRequest(Contract):
@@ -133,6 +156,53 @@ class EvaluationBatch(Contract):
     results: list[ModelVerdict] = Field(max_length=8)
     outcomes: list[OutcomeMapping] = Field(default_factory=list, max_length=80)
     requests: list[EvidenceRequest] = Field(default_factory=list, max_length=4)
+
+
+class CitationChange(Contract):
+    location: str
+    before: Evidence
+    after: Evidence
+    method: Literal["exact_unique", "model"]
+    explanation: str = ""
+
+
+class CriticalDecision(Contract):
+    criterion: int = Field(ge=1, le=40)
+    disposition: Literal["confirmed", "local", "unverified"]
+    reason: str = Field(min_length=1, max_length=3000)
+    requirement: Evidence | None = None
+    evidence: list[Evidence] = Field(default_factory=list, max_length=6)
+
+
+ReviewState = Literal["not_requested", "pending", "completed", "limited", "failed"]
+
+
+class TaskComparison(Contract):
+    """A grounded second reading of an alleged task/checklist disagreement, never an automatic pass."""
+    disposition: Literal["supported", "refuted", "unverified"]
+    reason: str = Field(min_length=1, max_length=3000)
+    requirement: Evidence | None = None
+    check: Evidence | None = None
+
+
+class BatchAudit(Contract):
+    """Preserve the first answer and bounded subsequent checks instead of rewriting history."""
+    criteria: list[int]
+    original: EvaluationBatch
+    corrected: EvaluationBatch
+    citation_changes: list[CitationChange] = Field(default_factory=list)
+    critical: list[CriticalDecision] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+    visible: dict[str, list[str]] = Field(default_factory=dict)
+    citations_checked: bool = False
+    critical_checked: bool = False
+    critical_state: ReviewState = "not_requested"
+    critical_completed: list[int] = Field(default_factory=list)
+    critical_visible: dict[str, dict[str, list[str]]] = Field(default_factory=dict)
+    alignment_state: ReviewState = "not_requested"
+    alignment: TaskComparison | None = None
+    alignment_visible: dict[str, list[str]] = Field(default_factory=dict)
+    finished: bool = False
 
 
 class Evaluation(Contract):
@@ -159,3 +229,4 @@ class Evaluation(Contract):
     output_tokens: int = 0
     elapsed_ms: int = 0
     use_model: bool = False
+    batch_audits: list[BatchAudit] = Field(default_factory=list, max_length=64)

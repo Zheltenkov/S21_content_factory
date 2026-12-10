@@ -28,11 +28,15 @@ from .models import (
     ContentMessage,
     Finding,
     Frame,
+    GroundedCriticFinding,
+    GroundedCriticReport,
     Material,
+    PlainTaskDraft,
     Review,
     Style,
     Summary,
     TaskContent,
+    TaskDraft,
     Theory,
     TheoryPlan,
     TheoryTopic,
@@ -40,7 +44,7 @@ from .models import (
     other,
     sorted_examples,
 )
-from .stages import TITLE_ACTIONS, latest_pending, next_step, support_missing, task_materials
+from .stages import TITLE_ACTIONS, bundle_written, latest_pending, next_step, support_missing, task_materials
 from .writer import Writer, facts_payload, material_payload, parts
 
 logger = logging.getLogger("project_generator_lab.content")
@@ -101,7 +105,7 @@ def approve(draft: ContentDraft, action: str, number: int | None) -> str:
         return "Название и аннотация согласованы."
     if action == "approve_task" and number is not None and (task := draft.task(number)):
         task.status = "approved"
-        first = draft.handoff.tasks[0].number == number and len(draft.handoff.tasks) > 1
+        first = draft.handoff.tasks[0].number == number and len(draft.handoff.tasks) > 1 and len(draft.tasks) == 1
         return f"Задание {number} согласовано" + (" — это образец для остальных." if first else ".")
     if action == "approve_materials" and number is not None:
         paths = task_materials(draft, number, "draft")
@@ -371,12 +375,33 @@ async def write_summary(draft_id: str, writer: Writer) -> None:
 
 async def write_task(draft_id: str, number: int, writer: Writer) -> None:
     seen = store.load(draft_id)
+    previous_task = seen.task(number)
+    if previous_task is not None and previous_task.status == "approved":
+        return
     # The style the writer was told to write in: the one in force when it was asked, whatever is changed meanwhile.
     asked_in = seen.style.profile if seen.style else ""
-    written, metrics = await writer.task(seen, number)
+    audit_id = ""
+    written: TaskDraft | PlainTaskDraft
+    if seen.since("0.14"):
+        from . import task_guard
+
+        written, metrics, audit_id = await task_guard.prepare(draft_id, number, writer)
+    else:
+        written, metrics = await writer.task(seen, number)
     async with store.lock(draft_id):
         draft = store.load(draft_id)
         existing = draft.task(number)
+        audit = next((a for a in draft.task_guard_audits if a.id == audit_id), None)
+        if audit:
+            from . import task_guard
+
+            if (task_guard.context_digest(draft, number) != audit.context_digest
+                    or task_guard.base_digest(draft, number) != audit.base_task_digest):
+                audit.state, audit.phase = "stale", "done"
+                audit.notes.append("Задание или входы изменились перед записью; кандидат не применён.")
+                draft.messages.append(ContentMessage(role="system", text=audit.notes[-1]))
+                store.save(draft)
+                return
         if existing is None or existing.status == "draft":
             if existing:
                 draft.tasks.remove(existing)
@@ -406,7 +431,20 @@ async def write_task(draft_id: str, number: int, writer: Writer) -> None:
             if not_examples:
                 text += (" В примеры не взял строки, написанные не как «ввод → вывод»: " + "; ".join(f"«{line[:80]}»" for line in not_examples)
                          + ". Нужны — пришлите их в чат в этом виде.")
-            draft.messages.append(ContentMessage(role="assistant", part=f"task:{number}", text=text, **metrics_fields(metrics)))
+            notes = []
+            if audit:
+                audit.installed = True
+                if audit.state == "aligned":
+                    notes.append("Задание сопоставлено с исходным контрактом; "
+                                 + ("адресная правка перепроверена." if audit.applied else "подтверждённых расхождений не предъявлено."))
+                else:
+                    notes.append("Сохранение исходных требований не подтверждено: черновик оставлен для обсуждения.")
+                    decision = audit.second or audit.first
+                    if decision:
+                        notes.append(decision.reason)
+                notes.extend(audit.notes)
+            draft.messages.append(ContentMessage(role="assistant", part=f"task:{number}", text=text, notes=notes,
+                                                 **metrics_fields(metrics)))
         store.save(draft)
 
 
@@ -610,9 +648,21 @@ async def run_review(draft_id: str, writer: Writer) -> None:
     seen = store.load(draft_id)
     ids = {str(p["id"]) for p in parts(seen)}
     report, metrics = await writer.critic(seen)
-    findings = [Finding(number=0, source="method", part=f.part if f.part in ids else "", severity=f.severity,
-                        message=f.message, suggestion=f.suggestion) for f in report.findings]
+    findings = []
+    unbound = 0
+    for f in report.findings:
+        severity = f.severity
+        if seen.since("0.14") and severity == "important":
+            from .task_guard import grounded_finding
+
+            if not isinstance(f, GroundedCriticFinding) or not grounded_finding(seen, f):
+                severity = "advice"
+                unbound += 1
+        findings.append(Finding(number=0, source="method", part=f.part if f.part in ids else "", severity=severity,
+                                message=f.message, suggestion=f.suggestion))
     models, notes, facts_summary = [metrics.model], [], ""
+    if unbound:
+        notes.append(f"У {unbound} замечаний авторского критика нет проверяемого основания; показаны как предварительные советы.")
     urls: list[str] = []
     try:
         facts = await research.check_facts(writer, seen, facts_payload(seen, date.today()))
@@ -632,7 +682,8 @@ async def run_review(draft_id: str, writer: Writer) -> None:
         notes.append(f"Фактическая проверка не выполнена: {error}")
     for i, finding in enumerate(findings, 1):
         finding.number = i
-    review = Review(digest=seen.digest(), summary=report.summary, facts_summary=facts_summary, findings=findings, models=models, notes=notes)
+    review = Review(digest=seen.digest(), summary=report.summary, facts_summary=facts_summary, findings=findings, models=models, notes=notes,
+                    method_report=report if isinstance(report, GroundedCriticReport) else None)
     async with store.lock(draft_id):
         draft = store.load(draft_id)
         draft.review = review
@@ -690,15 +741,17 @@ async def prepare_bundle(draft_id: str, writer: Writer) -> None:
     for material in list(store.load(draft_id).materials):
         if material.status == "planned":
             await write_material(draft_id, material.path, writer)
-    # Reusing an unchanged bundle must not pay for another identical review.
-    draft = store.load(draft_id)
-    if draft.review is None or draft.review.digest != draft.digest():
-        await run_review(draft_id, writer)
+    # Generating the draft ends here. The methodologist chooses the metrics check and the author review separately.
     async with store.lock(draft_id):
         draft = store.load(draft_id)
-        draft.batch_prepared = True
-        draft.messages.append(ContentMessage(role="assistant", part="full", text="Весь черновик подготовлен и проверен. "
-                                             "Прочитайте комплект, внесите правки или согласуйте его целиком. Части пока не согласованы."))
+        draft.batch_prepared = bundle_written(draft)
+        if draft.batch_prepared:
+            draft.messages.append(ContentMessage(role="assistant", part="full", text="Весь черновик подготовлен. "
+                                                 "Откройте проверку по 56 критериям и рассмотрите замечания. "
+                                                 "После согласования правок отправьте текущую версию авторским критикам."))
+        else:
+            draft.messages.append(ContentMessage(role="assistant", text="Комплект готов частично. Проверьте недостающие части "
+                                                 "и продолжите подготовку черновика."))
         store.save(draft)
 
 

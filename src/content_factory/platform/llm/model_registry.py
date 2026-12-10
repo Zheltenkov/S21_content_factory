@@ -246,6 +246,7 @@ class ModelRoleConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     fallback_chain: list[ModelRoute] = Field(default_factory=list)
+    configured_routes_only: bool = False
     timeout_seconds: float | None = None
     max_retries: int | None = None
     retry_delay_seconds: float | None = None
@@ -332,10 +333,10 @@ class ModelRegistry(BaseModel):
             model_env=DEFAULT_MODEL_ENV_BY_PROVIDER.get(normalized_preferred),
         )
         fallback_chain = role_config.fallback_chain
-        if strict_provider and preferred_provider:
+        if strict_provider and preferred_provider and not role_config.configured_routes_only:
             fallback_chain = [route for route in fallback_chain if route.provider == normalized_preferred]
 
-        chain = [preferred, *fallback_chain]
+        chain = fallback_chain if role_config.configured_routes_only else [preferred, *fallback_chain]
         seen: set[tuple[str, str]] = set()
         resolved: list[ModelRoute] = []
         for route in chain:

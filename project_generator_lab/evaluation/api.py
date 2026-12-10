@@ -10,14 +10,15 @@ from fastapi.responses import PlainTextResponse, Response
 from pydantic import Field, field_validator
 
 from ..content import store as content_store
+from ..content.models import ContentDraft
 from ..core import usage
 from ..core.contracts import Contract
 from ..core.llm import ModelClient, model_configuration, reviewer_model
 from . import engine, registry, store
 from .findings import grouped
 from .models import Context, Evaluation
-from .policy import presentation, summary
-from .snapshot import build, hashed
+from .policy import SCORED_THROUGH, presentation, summary
+from .snapshot import build
 
 router = APIRouter()
 jobs: dict[str, asyncio.Task[None]] = {}
@@ -64,13 +65,27 @@ def context(run_id: str) -> Context:
         return Context(limitations=["Исходный запуск замысла недоступен; проверка использует переданный контекст."])
 
 
+def is_current(report: Evaluation, draft: ContentDraft) -> bool:
+    """Reports and attached proposals expire on the same snapshot or rules change."""
+    current = build(draft, context(draft.id), report.snapshot.approved_files)
+    profile = registry.load()
+    return (current.digest == report.snapshot.digest and registry.digest(profile) == report.profile_digest
+            and report.engine_version == engine.VERSION and engine.prompt_digest() == report.prompt_digest)
+
+
+def review_needs_attention(draft: ContentDraft) -> bool:
+    """Whether an ambiguous chat reply should defer to the saved whole-project review."""
+    latest = store.latest(draft.id)
+    if latest is None:
+        return False
+    if latest.state != "complete" or not is_current(latest, draft):
+        return True
+    return bool(summary(latest)["finding_count"])
+
+
 def view(report: Evaluation, run_id: str) -> dict[str, object]:
     report = presentation(report)
-    draft = content_store.load(run_id)
-    current = build(draft, context(run_id), report.snapshot.approved_files)
-    profile = registry.load()
-    stale = (current.digest != report.snapshot.digest or registry.digest(profile) != report.profile_digest
-             or report.engine_version != engine.VERSION or hashed(engine.PROMPT.read_text(encoding="utf-8")) != report.prompt_digest)
+    stale = not is_current(report, content_store.load(run_id))
     return {"exists": True, **report.model_dump(), "summary": summary(report, stale), "model_ready": bool(model_configuration()[0]),
             "progress": sum(v.state != "pending" for v in report.verdicts), "total": len(report.verdicts)}
 
@@ -136,6 +151,46 @@ async def stop_evaluation(run_id: UUID) -> dict[str, object]:
             report.notes.append("Проверка остановлена пользователем. Готовые результаты сохранены.")
             store.save(report)
         return view(report, key)
+
+
+@router.get("/api/content/{run_id}/evaluation/chat")
+async def chat_evaluation(run_id: UUID) -> dict[str, object]:
+    """Show the same recommendation in chat without transmitting the source corpus or audit logs."""
+    key = str(run_id)
+    draft = content_store.load(key)
+    report = store.latest(key)
+    model_ready = bool(model_configuration()[0])
+    if report is None:
+        return {"exists": False, "model_ready": model_ready, "history_warnings": store.history(key)[1]}
+
+    # Use the dashboard's policy, snapshot and compatibility checks for old reports as well.
+    report = presentation(report)
+    totals = summary(report, stale=not is_current(report, draft))
+    counts = {name: totals[name] for name in (
+        "stale", "recommendation", "stage", "assessed", "applicable", "unverified", "coverage_percent",
+        "reviewed", "review_total", "finding_count", "incomplete", "counts",
+    )}
+    findings = totals["findings"]
+    assert isinstance(findings, list)
+    counts["findings"] = [{name: finding[name] for name in ("id", "title", "level", "criteria", "reason", "suggestion")}
+                          for finding in findings]
+    counts["criteria"] = [
+        {"criterion": v.criterion, "title": report.profile.criteria[v.criterion - 1].title,
+         "state": v.state, "mark": v.mark,
+         # Keep this view compact while letting the reader resolve every missing grade.
+         "reason": v.reason if v.state not in {"assessed", "not_applicable"} else ""}
+        for v in report.verdicts if v.criterion <= SCORED_THROUGH
+    ]
+    # Expert comments travel separately from actionable scored findings and never enter the recommendation.
+    counts["expert_notes"] = [
+        {"criterion": v.criterion, "title": report.profile.criteria[v.criterion - 1].title,
+         "state": v.state, "reason": v.reason, "suggestion": v.suggestion}
+        for v in report.verdicts if v.criterion > SCORED_THROUGH
+    ]
+    return {"exists": True, "model_ready": model_ready, "id": report.id, "state": report.state,
+            "use_model": report.use_model, "summary": counts, "created_at": report.created_at,
+            "progress": sum(v.state != "pending" for v in report.verdicts), "total": len(report.verdicts),
+            "snapshot": {"digest": report.snapshot.digest, "approved_files": report.snapshot.approved_files}}
 
 
 def markdown(report: Evaluation, stale: bool) -> str:

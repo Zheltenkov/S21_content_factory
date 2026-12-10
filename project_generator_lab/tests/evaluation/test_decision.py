@@ -3,6 +3,7 @@ import json
 import random
 
 import pytest
+from project_generator_lab.core.contracts import STORED_SCHEMA
 from project_generator_lab.evaluation import engine
 from project_generator_lab.evaluation.models import Evidence, FileRecord, Snapshot, Unit
 from project_generator_lab.evaluation.policy import presentation, summary
@@ -45,7 +46,7 @@ def test_six_effects_of_one_missing_dependency_are_one_finding_and_one_decision(
     assert before["finding_count"]==after["finding_count"]==1
     assert before["recommendation"]==after["recommendation"]=="rework"
     assert after["findings"][0]["criteria"]==[9,12,16,31,32,34]
-    assert after["problems"]==6 and after["score"] is None
+    assert after["problems"]==1 and after["criterion_problems"]==6 and after["score"] is None
     assert report.model_dump_json()==original
 
 
@@ -177,4 +178,4 @@ def test_experts_thresholds_and_order_do_not_override_confirmed_causes():
     raw=report.model_dump_json()
     assert all(v.mark is None for v in presentation(report).verdicts[40:])
     assert report.model_dump_json()==raw
-    assert json.loads(raw)["schema_version"]==7
+    assert json.loads(raw)["schema_version"]==STORED_SCHEMA

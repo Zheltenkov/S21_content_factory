@@ -463,11 +463,15 @@ def test_a_working_folder_is_read_by_the_files_its_keeper_names(tmp_path):
 
 def test_without_a_word_from_its_keeper_a_working_folder_is_not_guessed_at(tmp_path):
     folder = kept(tmp_path / "day", files={"README_old.md.docx": b"x", "drafts/README (1).md": "# Черновик\n", "platform/check-list.yml": "sections: []\n"})
-    said = ("в каталоге «day» нет README_RUS.md или README.md; похожие файлы: «README.md.docx», «README_old.md.docx», «drafts/README (1).md»"
-            " — назовите нужный в meta.yaml: readme")
+    prefix = "в каталоге «day» нет README_RUS.md или README.md; похожие файлы: "
+    suffix = " — назовите нужный в meta.yaml: readme"
     with pytest.raises(ValueError) as refused:
         repository.read(folder)
-    assert str(refused.value) == said
+    message = str(refused.value)
+    assert message.startswith(prefix) and message.endswith(suffix)
+    # Path ordering is platform-dependent; every proposed file must still be present exactly once.
+    assert sorted(message.removeprefix(prefix).removesuffix(suffix).split(", ")) == sorted([
+        "«README.md.docx»", "«README_old.md.docx»", "«drafts/README (1).md»"])
     # The README named, the check-list not: the two that look like one are offered, neither is taken.
     project = repository.read(folder, "README.md.docx")
     assert project.checklist is None and project.notes[1] == (

@@ -4,8 +4,9 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Проверка проекта · Школа 21</title>
   <link rel="icon" href="data:,"><link rel="stylesheet" href="static/css/fonts.css">
-  <link rel="stylesheet" href="static/evaluation.css?v=20261103-02">
-  <script src="static/evaluation.js?v=20261103-02" defer></script>
+  <link rel="stylesheet" href="static/evaluation.css?v=20261126-validation">
+  <script src="static/evaluation.js?v=20261201-review-actions" defer></script>
+  <script src="static/engagement.js?v=20261126-validation" defer></script>
 </head>
 <body>
   <header class="topbar"><a id="back" href="./">← К проекту</a><a class="brand" href="./">ШКОЛА <b>21</b></a><span>Проверка готового контента</span></header>
@@ -22,8 +23,22 @@
     <div id="recommendation" class="notice" hidden></div>
     <section class="metrics" aria-label="Сводка результатов" id="metrics"></section>
     <div class="report-meta"><span id="meta" class="muted">Профиль оценки экспериментальный; итог — рекомендация для методолога.</span><div id="exports" hidden><a id="exportMd">Скачать отчёт</a><a id="exportJson">JSON</a></div></div>
+    <details class="engagement-panel"><summary>Контракты заданий из согласованного замысла</summary><div id="taskContractList"></div></details>
+    <section class="engagement-panel" id="engagementPanel" aria-labelledby="engagementTitle">
+      <div class="section-head"><div><p class="eyebrow">ЭКСПЕРИМЕНТАЛЬНЫЙ ПРОФИЛЬ E1–E6</p><h2 id="engagementTitle">Что может поддержать интерес к проекту</h2></div><span id="engagementState" class="badge">Ещё не проверено</span></div>
+      <p>Анализ аудитории, практических решений, посильности, прогресса и P2P. Здесь появятся конкретные наблюдения, цитаты и предложения правок для обсуждения.</p>
+      <p class="muted">Это гипотезы о дизайне проекта. Реальный интерес слушателей ещё не измерен. Профиль работает без общего балла и не влияет на итоговую рекомендацию или согласование.</p>
+      <div class="actions"><button id="engagementStart" class="primary" disabled>Проверить интерес к проекту</button><button id="engagementStop" hidden>Остановить E1–E6</button><button id="engagementRefresh">Обновить</button></div>
+      <label class="check"><input id="engagementForce" type="checkbox">Повторить анализ моделью для той же версии</label>
+      <p id="engagementMeta" class="muted" aria-live="polite">Проверка запускается отдельно. Совпадающий готовый отчёт открывается повторно.</p>
+      <p id="engagementError" class="notice danger" role="alert" hidden></p>
+      <p id="engagementStale" class="notice warning" hidden>Этот отчёт относится к прежней версии проекта или правил. Запустите проверку текущей версии.</p>
+      <div id="engagementExports" class="engagement-exports" hidden><a id="engagementMd">Скачать E1–E6</a><a id="engagementJson">JSON</a></div>
+      <div id="engagementCards" class="engagement-grid" aria-live="polite"></div>
+      <ul id="engagementNotes" class="muted" hidden></ul>
+    </section>
     <section id="limits" class="notice" hidden><h2>Что ограничивает проверку</h2><ul id="limitList"></ul></section>
-    <section aria-label="Замечания по причинам"><h2>Что исправить</h2><p class="muted">Одна подтверждённая причина может затрагивать несколько критериев. Связанные оценки сохраняются для проверки требований и не складываются в повторные штрафы.</p><div id="findings"></div><div id="reviewQueue"></div></section>
+    <section aria-label="Замечания по причинам"><h2>Что исправить</h2><p class="muted">Одна подтверждённая причина может затрагивать несколько критериев. Связанные оценки сохраняются для проверки требований и не складываются в повторные штрафы.</p><p id="chatReviewLink" hidden><a>Разобрать замечания в чате проекта</a></p><div id="findings"></div><div id="reviewQueue"></div><div id="evidenceAudit"></div></section>
     <section class="outcomes"><div class="section-head"><h2>ОР → действие → результат → P2P</h2><span class="muted">Свидетельства в обязательных заданиях</span></div><div id="outcomeList"><p class="muted">Связи появятся после содержательной проверки. Само наличие задания не подтверждает достижение ОР.</p></div></section>
     <section>
       <div class="section-head"><h2>Все критерии</h2><span id="shown" class="muted"></span></div>

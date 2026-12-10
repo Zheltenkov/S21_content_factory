@@ -293,6 +293,48 @@ class CorpusTaskDraft(TaskDraft):
         return [m.model_dump() if isinstance(m, MaterialNeed) else m for m in value] if isinstance(value, list) else value
 
 
+class ContractCheck(Contract):
+    requirement_id: str
+    state: Literal["preserved", "conflict", "unverified"]
+    source_quote: str = Field(min_length=1, max_length=12000)
+    task_field: Literal["goal", "context", "steps", "expected", "constraints", "result", "peer_checks", "check"]
+    task_quote: str = Field(default="", max_length=3000)
+    reason: str = Field(min_length=1, max_length=1800)
+
+
+class ContractDecision(Contract):
+    state: Literal["aligned", "conflict", "unverified"]
+    reason: str = Field(min_length=1, max_length=2000)
+    checks: list[ContractCheck] = Field(default_factory=list, max_length=100)
+
+
+class TaskGuardUsage(Contract):
+    stage: str
+    model: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+    elapsed_ms: int = 0
+    schema_repairs: int = 0
+
+
+class TaskGuardAudit(Contract):
+    id: str = Field(default_factory=lambda: uuid4().hex)
+    number: int
+    context_digest: str
+    base_task_digest: str
+    prompt_digest: str
+    initial: CorpusTaskDraft
+    first: ContractDecision | None = None
+    proposed: CorpusTaskDraft | None = None
+    second: ContractDecision | None = None
+    phase: Literal["check", "repair", "postcheck", "done"] = "check"
+    state: Literal["pending", "aligned", "conflict", "unverified", "stale"] = "pending"
+    applied: bool = False
+    installed: bool = False
+    notes: list[str] = Field(default_factory=list)
+    usage: list[TaskGuardUsage] = Field(default_factory=list)
+
+
 class TopicDraft(Contract):
     title: str = Field(min_length=3, max_length=200)
     # A short direction, not a lecture: what it is and why the project needs it.
@@ -406,6 +448,23 @@ class CriticFinding(Contract):
 class CriticReport(Contract):
     summary: str = Field(min_length=1, max_length=1200)
     findings: list[CriticFinding] = Field(default_factory=list, max_length=15)
+
+
+class GroundedCriticFinding(CriticFinding):
+    # Non-contract observations remain advisory; a contract conflict needs both original and actual text.
+    basis: Literal["contract", "internal", "observation"] = "observation"
+    requirement_id: str = ""
+    source_quote: str = Field(default="", max_length=12000)
+    task_field: str = ""
+    task_quote: str = Field(default="", max_length=3000)
+    other_part: str = ""
+    other_field: str = ""
+    other_quote: str = Field(default="", max_length=3000)
+
+
+class GroundedCriticReport(Contract):
+    summary: str = Field(min_length=1, max_length=1200)
+    findings: list[GroundedCriticFinding] = Field(default_factory=list, max_length=15)
 
 
 class FactItem(Contract):
@@ -618,6 +677,8 @@ class Finding(Contract):
 
 
 class Review(Contract):
+    # Preserve the original typed evidence even when an ungrounded importance claim becomes advice.
+    method_report: GroundedCriticReport | None = None
     at: str = Field(default_factory=now)
     # The content the critics saw: a later edit makes the review stale, which the chat shows.
     digest: str
@@ -642,6 +703,12 @@ class Patch(Contract):
     edited: bool = False
 
 
+class EvaluationFindingRef(Contract):
+    report_id: str = Field(min_length=1, max_length=64)
+    snapshot_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
+    finding_id: str = Field(min_length=1, max_length=160)
+
+
 class ContentMessage(Contract):
     id: str = Field(default_factory=lambda: uuid4().hex)
     role: Literal["methodologist", "assistant", "system"]
@@ -657,6 +724,7 @@ class ContentMessage(Contract):
     output_tokens: int | None = None
     # How the assistant understood the methodologist's message.
     kind: str = ""
+    evaluation_finding: EvaluationFindingRef | None = None
 
 
 # Fields of a task added after drafts were already stored (06.10.2026): see ContentDraft.digest.
@@ -692,6 +760,7 @@ class ContentDraft(Contract):
     busy: str = ""
     assembled_at: str | None = None
     batch_prepared: bool = False
+    task_guard_audits: list[TaskGuardAudit] = Field(default_factory=list, max_length=256)
 
     def since(self, version: str) -> bool:
         """The draft was begun by this version of the generator or a later one. For what a version adds without a

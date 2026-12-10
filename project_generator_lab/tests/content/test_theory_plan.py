@@ -980,7 +980,7 @@ def test_the_writer_of_a_quest_is_told_how_to_mark_a_picture():
     frozen = writer.snapshot()
     assert "[картинка: что на ней]" in frozen["style_quest"] and "картинк" not in frozen["style_legend"]
     assert "[картинка: …]" in frozen["critic"] and "[картинка: что на ней]" in frozen["revise"]
-    assert {"theory_plan", "primary", "excerpt"} <= set(frozen) and writer.CONTENT_VERSION == "0.11"
+    assert {"theory_plan", "primary", "excerpt"} <= set(frozen) and writer.CONTENT_VERSION == "0.14"
 
 
 # ---------- a draft begun before the plan goes on as it began ----------

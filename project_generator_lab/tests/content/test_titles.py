@@ -188,7 +188,7 @@ def test_the_prompts_ask_for_titles_found_three_ways_and_not_for_the_name_of_the
         text = writer.STYLES.text(style)
         assert line in text and "1–3 слова" not in text
     assert "summary · title" in PROMPTS.text("revise") and "title_options" in PROMPTS.text("revise")
-    assert writer.CONTENT_VERSION == "0.11"
+    assert writer.CONTENT_VERSION == "0.14"
 
 def test_every_schema_the_route_of_a_content_draft_asks_for_has_a_stage(client, model, reviewer):  # noqa: F811
     """The other way round: a schema added to the route (the three titles of content 0.9 came as «TitledSummaryDraft»)

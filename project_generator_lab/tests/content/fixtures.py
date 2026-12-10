@@ -12,12 +12,15 @@ from uuid import uuid4
 from project_generator_lab.content.handoff import ConceptHandoff, PlannedTask, SourceText
 from project_generator_lab.content.models import (
     ContentRevision,
+    ContractCheck,
+    ContractDecision,
     CriticFinding,
     CriticReport,
     ExcerptPick,
     FactItem,
     FactReport,
     FrameDraft,
+    GroundedCriticReport,
     LinkPick,
     LinkSelection,
     MaterialDraft,
@@ -119,7 +122,7 @@ class FakeModel:
         data = json.loads(payload)
         # A task and a theory are «TaskDraft» and «TheoryDraft» to the tests whichever of their two shapes is asked for.
         called = ("TaskDraft" if issubclass(schema, TaskOpening) else "TheoryDraft" if schema is NotedTheoryDraft
-                  else "SummaryDraft" if schema is TitledSummaryDraft else schema.__name__)
+                  else "SummaryDraft" if schema is TitledSummaryDraft else "CriticReport" if schema is GroundedCriticReport else schema.__name__)
         self.calls.append((called, system, data))
         self.schemas.append(schema)
         if self.delay:
@@ -204,6 +207,15 @@ class FakeModel:
             path = data["material"]["path"]
             content = "role,person,expectation\nCEO,Петя,Запуск через три недели\nDev,Саша,Понятное ТЗ\n" if path.endswith(".csv") else "# Шаблон встречи\n\n## Цели\n\n## Договорённости\n"
             return MaterialDraft(content=content, note="Вымышленные данные команды."), metrics(self.name)
+        if schema is ContractDecision:
+            # Mechanical positive adapter: semantic quality is tested by independent domain cases, not this router stub.
+            quote = data["task"]["steps"]
+            return ContractDecision(state="aligned", reason="Тестовый адаптер возвращает привязки, не оценивает качество.",
+                checks=[ContractCheck(requirement_id=k, state="preserved", source_quote=v, task_field="steps", task_quote=quote,
+                                      reason="Механическая привязка к фактическому тексту.") for k, v in data["requirements"].items()]), metrics(self.name)
+        if schema is GroundedCriticReport:
+            return GroundedCriticReport(summary="Одна проблема с проверкой пиром.",
+                                       findings=[f.model_dump() for f in self.findings]), metrics(self.name)
         if schema is CriticReport:
             return CriticReport(summary="Одна проблема с проверкой пиром.", findings=list(self.findings)), metrics(self.name)
         if schema is ContentRevision:

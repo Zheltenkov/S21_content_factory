@@ -151,13 +151,14 @@ def test_full_route_in_the_agreed_order_and_readme_only_at_the_end(client, model
     # Each task is followed by its own materials; theory and the introduction come after all tasks.
     assert [name for name, _, _ in model.calls] == ["StyleDraft", "SummaryDraft", "TaskDraft", "MaterialDraft", "TaskDraft", "MaterialDraft",
                                                     "TaskDraft", "TheoryPlanDraft", "TheoryDraft", "LinkSelection", "FrameDraft", "FactReport"]
-    assert [name for name, _, _ in reviewer.calls] == ["CriticReport"]
+    assert [name for name, _, _ in reviewer.calls] == ["ContractDecision"] * 3 + ["CriticReport"]
     assert [kind for kind, _ in search.calls] == ["sources", "facts"]
     # Files «for the reviewer» reach the critic only.
     writer_files = {f["name"] for _, _, payload in model.calls if "project" in payload and "attached_files" in payload["project"]
                     for f in payload["project"]["attached_files"]}
     assert writer_files == {"бриф.docx"}
-    assert {f["name"] for f in reviewer.calls[0][2]["project"]["attached_files"]} == {"бриф.docx", "ответы.docx"}
+    critic_call = next(payload for name, _, payload in reviewer.calls if name == "CriticReport")
+    assert {f["name"] for f in critic_call["project"]["attached_files"]} == {"бриф.docx", "ответы.docx"}
     # The whole text was shown before the critics, and the README only after the transfer.
     parts = [m["part"] for m in view["messages"] if m["part"]]
     assert parts.index("full") < parts.index("checklist") < parts.index("review") < parts.index("readme")
@@ -177,7 +178,10 @@ def test_full_route_in_the_agreed_order_and_readme_only_at_the_end(client, model
     assert draft.theory and [link.url for t in draft.theory.topics for link in t.links] == SEARCH_SOURCES
     assert DEAD not in draft.sources and set(SEARCH_SOURCES) <= set(draft.sources)
     assert draft.review and [(f.source, f.part, f.severity) for f in draft.review.findings] == [
-        ("method", "task:2", "important"), ("facts", "task:3", "important"), ("facts", "", "advice")]
+        ("method", "task:2", "advice"), ("facts", "task:3", "important"), ("facts", "", "advice")]
+    # The scripted author supplied no binding. Keep its raw claim for audit, without inventing a citation for it.
+    assert draft.review.method_report.findings[0].severity == "important"
+    assert any("нет проверяемого основания" in note for note in draft.review.notes)
     assert draft.review.findings[1].sources == [FACT_SOURCE] and draft.review.findings[2].sources == []
 
     text = client.get(f"/api/content/{run_id}/readme").text
@@ -294,7 +298,7 @@ def test_search_failure_leaves_theory_without_links_and_says_so(client, search):
     assert {"action": "find_links", "button": "Найти ссылки для теории"} in view["next_step"]["alternatives"]
     view = advance(client, run_id, "approve_support")
     view = advance(client, run_id, "run_review")
-    assert view["review"]["notes"][0].startswith("Фактическая проверка не выполнена")
+    assert any(note.startswith("Фактическая проверка не выполнена") for note in view["review"]["notes"])
     assert view["next_step"]["action"] == "assemble"
 
 

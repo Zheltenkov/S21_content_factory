@@ -483,7 +483,7 @@ def test_the_rule_for_the_writer_says_when_the_reference_goes_to_the_peer():
     # The rule of the points for the peer and what stands under it, up to the next field.
     rule = "\n".join([lines[start], *(line for line in lines[start + 1:next(i for i in range(start + 1, len(lines)) if lines[i].startswith("- "))])])
     assert "Если у задания один верный результат" in rule and "Если верных решений много, эталон не пиши" in rule
-    assert "Без эталонных ответов" not in rule and CONTENT_VERSION == "0.11"
+    assert "Без эталонных ответов" not in rule and CONTENT_VERSION == "0.14"
     # What the learner reads stays free of reference values — but for the examples, which show the form of a result.
     expected = next(line for line in lines if line.startswith("- expected"))
     assert "Без эталонных значений: значения показывают только examples" in expected
@@ -622,18 +622,18 @@ def test_model_list_items_lose_their_own_numbers_and_bullets():
 
 STATES = {
     "summary-none": ("write_summary", None, "Предложить название и аннотацию"),
-    "summary-draft": ("approve_summary", None, "Название и аннотация подходят — писать задание 1"),
+    "summary-draft": ("approve_summary", None, "Согласовать название и аннотацию"),
     "task1-missing": ("write_task", 1, "Написать задание 1"),
     "task1-draft": ("approve_task", 1, "Задание 1 подходит — писать задание 2"),
     "task2-missing": ("write_task", 2, "Написать задание 2"),
     "task2-draft": ("approve_task", 2, "Задание 2 подходит — писать задание 3"),
     "task3-missing": ("write_task", 3, "Написать задание 3"),
-    "task3-draft": ("approve_task", 3, "Задание 3 подходит — теория и введение"),
+    "task3-draft": ("approve_task", 3, "Согласовать задание 3"),
     "task1-with-files": ("approve_task", 1, "Задание 1 подходит — материалы к нему (1)"),
     "theory-missing": ("write_support", None, "Подготовить теорию и введение"),
     "material-planned": ("write_materials", 1, "Подготовить материалы к заданию 1"),
     "frame-draft": ("approve_support", None, "Всё подходит — показать весь текст"),
-    "material-draft": ("approve_materials", 1, "Материалы к заданию 1 подходят — писать задание 2"),
+    "material-draft": ("approve_materials", 1, "Согласовать team.csv"),
     "not-reviewed": ("run_review", None, "Проверить критиками"),
     "reviewed": ("assemble", None, "Перенести в README и чек-лист"),
     "assembled": (None, None, ""),
@@ -710,7 +710,7 @@ def test_single_task_project_and_scattered_numbers():
     draft = complete_draft()
     draft.handoff.tasks = draft.handoff.tasks[:1]
     draft.tasks = [task(1, status="draft")]
-    assert next_step(draft)["button"] == "Задание 1 подходит — теория и введение"
+    assert next_step(draft)["button"] == "Согласовать задание 1"
 
 
 # ---------- assembly by code ----------

@@ -48,6 +48,8 @@ STAGES = {
     "LinkSelection": "Контент · отбор ссылок", "ExcerptPick": "Контент · выдержка из первоисточника", "FrameDraft": "Контент · введение и заключение",
     "search_text": "Контент · поиск (ссылки, факты, первоисточник)",
     "CriticReport": "Контент · методический критик", "FactReport": "Контент · проверка фактов", "ContentRevision": "Контент · диалог",
+    "GroundedCriticReport": "Контент · методический критик с основаниями",
+    "ContractDecision": "Контент · сохранение контракта задания",
     "EvaluationBatch": "Контент · проверка по критериям",
 }
 # An id of a project or its first characters, as «content-d3f55f69» names a draft: six at least, so that a slip of

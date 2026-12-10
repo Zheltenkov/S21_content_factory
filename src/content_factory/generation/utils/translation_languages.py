@@ -17,6 +17,13 @@ class TranslationLanguageProfile:
 
 
 LANGUAGE_PROFILES: dict[str, TranslationLanguageProfile] = {
+    "zh-cn": TranslationLanguageProfile(
+        code="zh-cn",
+        name="китайский (упрощённый)",
+        prompt_label="упрощённый китайский язык (简体中文, материковый Китай)",
+        expected_script="han",
+        script_instruction="используй упрощённые китайские иероглифы и терминологию материкового Китая, без пиньиня",
+    ),
     "en": TranslationLanguageProfile(
         code="en",
         name="английский",

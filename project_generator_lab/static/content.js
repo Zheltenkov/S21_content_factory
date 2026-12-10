@@ -105,6 +105,59 @@ const Content = (() => {
       h('summary', {text: 'Почему такое задание — пояснение модели, не доказательство'}),
       h('dl', {}, items.map(([label, value]) => [h('dt', {text: label}), h('dd', {text: value})]))));
   }
+  function taskFieldButton(task, key, label) {
+    return h('button', {type: 'button', class: 'link-button', 'data-task': task.number, 'data-field': key,
+      'aria-label': `Изменить поле «${label}» задания ${task.number}`, text: 'Изменить', disabled: busy(),
+      onClick: () => openTaskField(task, key, label)});
+  }
+  function openTaskField(task, key, label) {
+    const runId = S.content.id;
+    const before = task[key];
+    const listed = Array.isArray(before);
+    const initial = listed ? before.join('\n') : before;
+    const draftKey = `task-field.${runId}.${task.number}.${key}`;
+    const saved = draftValues(draftKey);
+    const changed = saved && JSON.stringify(before) !== JSON.stringify(saved.before);
+    const input = h('textarea', {class: 'patch-edit', rows: 6, value: saved?.text ?? initial, 'aria-label': label});
+    const problem = h('p', {class: 'hint', role: 'alert'});
+    const submit = h('button', {type: 'button', class: 'button primary small', text: 'Показать правку'});
+    const cancel = h('button', {type: 'button', class: 'button small', text: 'Отмена'});
+    const dialog = h('dialog', {class: 'task-field-dialog', 'aria-label': `Задание ${task.number} · ${label}`},
+      h('h3', {text: `Задание ${task.number} · ${label}`}),
+      changed ? h('div', {class: 'card-row'}, h('strong', {text: 'Поле изменилось. Сверьте сохранённый вариант с текущим текстом.'}),
+        h('pre', {class: 'material-text', text: initial})) : null, input,
+      listed ? h('p', {class: 'hint', text: 'Каждый пункт — с новой строки.'}) : null,
+      problem, h('div', {class: 'actions'}, submit, cancel));
+    let requestId = (!changed && saved?.requestId) || crypto.randomUUID();
+    input.addEventListener('input', () => {
+      requestId = crypto.randomUUID();
+      keepDraft(draftKey, {before, text: input.value, requestId});
+    });
+    cancel.onclick = () => { keepDraft(draftKey, null); dialog.close(); };
+    dialog.addEventListener('cancel', (event) => { if (submit.disabled) event.preventDefault(); });
+    dialog.addEventListener('close', () => dialog.remove(), {once: true});
+    submit.onclick = async () => {
+      submit.disabled = true; cancel.disabled = true; input.readOnly = true; problem.textContent = '';
+      try {
+        const value = listed ? input.value.split('\n').map((s) => s.trim()).filter(Boolean) : input.value;
+        const state = await post(`api/content/${encodeURIComponent(runId)}/tasks/${task.number}/field-proposal`,
+          {field: key, before, value, request_id: requestId});
+        keepDraft(draftKey, null); dialog.close();
+        if (S.content?.id === runId) { S.content = state; render(true); }
+      } catch (error) {
+        problem.textContent = error.message;
+        input.focus();
+      } finally { submit.disabled = false; cancel.disabled = false; input.readOnly = false; }
+    };
+    document.body.append(dialog); dialog.showModal(); input.focus();
+  }
+  function taskFieldRow(task, key, label, numbered = false) {
+    if (task[key] === undefined || (!S.content.styled && ['examples', 'check'].includes(key))) return null;
+    const value = task[key];
+    const text = Array.isArray(value) ? value.map((line, i) => `${numbered ? `${i + 1}.` : '•'} ${line}`).join('\n') : value;
+    return h('div', {class: 'card-row'}, h('div', {class: 'patch-head'}, h('span', {class: 'section-label grow', text: label}),
+      taskFieldButton(task, key, label)), text ? h('div', {class: 'task-sub', text}) : null);
+  }
   function taskCard(t) {
     const plan = planned(t.number) || {hours: 0, outcome_numbers: [], optional: false};
     const materials = S.content.materials.filter((m) => m.tasks.includes(t.number)).map((m) => m.path);
@@ -115,13 +168,18 @@ const Content = (() => {
     const apart = t.written_in && S.content.style && t.written_in !== S.content.style.profile
       ? h('span', {class: 'tag warn', text: `написано в стиле «${(STYLE_NAME[t.written_in] || t.written_in).toLowerCase()}»`}) : null;
     return h('div', {class: 'card'},
-      head(taskHeading(t), t.status, apart, plan.optional ? h('span', {class: 'tag info', text: 'Бонус'}) : null, h('span', {class: 'hint', text: `${num(plan.hours)} ч`})),
+      head(taskHeading(t), t.status, taskFieldButton(t, 'title', 'Название'), apart, plan.optional ? h('span', {class: 'tag info', text: 'Бонус'}) : null, h('span', {class: 'hint', text: `${num(plan.hours)} ч`})),
       h('div', {class: 'card-row'}, h('ul', {class: 'or-list', 'aria-label': 'Образовательные результаты задания'}, outcomeTexts(plan.outcome_numbers).map((text) => h('li', {text})))),
-      rows([[w.context, t.context], [goal, t.goal], [steps, t.steps, layout() !== 'quest'], [w.expected, t.expected],
-        [`${w.examples} · ⏎ — новая строка`, t.examples || []],
-        [w.constraints, t.constraints], [w.result, t.result], [w.check, t.check], [w.transition, t.transition],
-        ['Материалы', materials.join(', ')], ['Пункты для пира · check-list.yml', t.peer_checks],
-        ['Что понадобится понять — из этого соберётся теория', t.needs]]),
+      h('details', {}, h('summary', {text: 'Контракт задания из согласованного замысла'}),
+        rows([['Действие участника', plan.action], ['Сдаваемый результат', plan.deliverable],
+          ['Как проверяет пир', plan.peer_check], ['Самостоятельное решение', plan.independent_choice || 'В замысле не уточнено'],
+          ['Исходные данные и опоры', plan.support || 'В замысле не уточнены'], ['Плановая нагрузка', `${num(plan.hours)} ч`]])),
+      taskFieldRow(t, 'context', w.context), taskFieldRow(t, 'goal', goal), taskFieldRow(t, 'steps', steps, layout() !== 'quest'),
+      taskFieldRow(t, 'expected', w.expected), taskFieldRow(t, 'examples', `${w.examples} · ⏎ — новая строка`),
+      taskFieldRow(t, 'constraints', w.constraints), taskFieldRow(t, 'result', w.result),
+      taskFieldRow(t, 'check', w.check), taskFieldRow(t, 'transition', w.transition),
+      rows([['Материалы', materials.join(', ')]]), taskFieldRow(t, 'peer_checks', 'Пункты для пира · check-list.yml'),
+      rows([['Что понадобится понять — из этого соберётся теория', t.needs]]),
       rationaleNode(t.rationale, t.status === 'draft'),
       h('div', {class: 'card-foot'}, editButton(`Задание ${t.number}: `)));
   }
@@ -235,8 +293,17 @@ const Content = (() => {
     if (patch.field === 'internet' || patch.field === 'english') return yesNo(value);
     return NAMED.has(patch.field) ? (STYLE_NAME[value] || value) : patchValue(value);
   }
+  const openDrafts = new Map();
+  function editKey(message) { return `content-edit.${S.content.id}.${message.id}`; }
+  function draftValues(key) { return openDrafts.get(key) || store.get(key, null); }
+  function keepDraft(key, values) {
+    if (values === null) openDrafts.delete(key); else openDrafts.set(key, values);
+    store.set(key, values);
+  }
   function patchCard(message) {
-    const editing = S.editing === message.id && message.status === 'pending';
+    const key = editKey(message);
+    const saved = draftValues(key);
+    const editing = (S.editing === message.id || saved) && message.status === 'pending';
     const [statusText, tone] = {pending: ['Ожидает решения', 'warn'], applied: ['Применено', 'ok'], rejected: ['Отклонено', 'grey']}[message.status] || ['', 'grey'];
     const list = message.patches.map((patch, i) => h('div', {class: 'card-row'},
       h('div', {class: 'patch-head'}, h('span', {class: 'label', text: patch.label}), h('span', {class: 'grow'}),
@@ -245,14 +312,15 @@ const Content = (() => {
         : h('del', {class: 'diff del'}, h('span', {'aria-hidden': 'true', text: '−'}), h('span', {text: shown(patch, patch.before)})),
       // A quotation is not typed over: its change (taken out, put back) is shown and has no box, whatever else is being edited.
       editing && patch.field !== 'excerpt' ? h('textarea', {id: `cpatch-${message.id}-${i}`, class: 'patch-edit', rows: String(Math.min(12, patchValue(patch.after).split('\n').length + 1)),
-        value: Array.isArray(patch.after) ? patch.after.join('\n') : NAMED.has(patch.field) ? shown(patch, patch.after) : patch.after})
+        value: saved?.[i] ?? (Array.isArray(patch.after) ? patch.after.join('\n') : NAMED.has(patch.field) ? shown(patch, patch.after) : patch.after),
+        onInput: (e) => keepDraft(key, {...draftValues(key), [i]: e.target.value})})
         : h('ins', {class: 'diff ins'}, h('span', {'aria-hidden': 'true', text: '+'}), h('span', {text: patch.after === '' ? 'убрать' : shown(patch, patch.after)})),
       patch.reason ? h('div', {class: 'reason', text: patch.reason}) : null));
     const count = message.patches.length;
     let foot;
     if (editing) {
       foot = h('div', {class: 'card-foot'}, h('button', {type: 'button', class: 'button primary small', text: 'Применить с исправлениями', onClick: () => decide(message, 'apply', collect(message))}),
-        h('button', {type: 'button', class: 'button small', text: 'Отмена', onClick: () => { S.editing = null; render(); }}));
+        h('button', {type: 'button', class: 'button small', text: 'Отмена', onClick: () => { keepDraft(key, null); S.editing = null; render(); }}));
     } else if (message.status === 'pending') {
       foot = h('div', {class: 'card-foot'}, h('button', {type: 'button', class: 'button primary small', text: `Применить ${count} ${plural(count, 'правку', 'правки', 'правок')}`, onClick: () => decide(message, 'apply')}),
         h('button', {type: 'button', class: 'button small', text: 'Изменить', onClick: () => { S.editing = message.id; render(); }}),
@@ -264,7 +332,13 @@ const Content = (() => {
       foot = h('div', {class: 'card-foot'}, h('span', {class: 'grow hint', text: 'Правки отклонены — текст не изменился.'}),
         h('button', {type: 'button', class: 'link-button', text: 'Вернуть', onClick: () => decide(message, 'revert')}));
     }
-    return h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('span', {class: 'title', text: `Правки текста · ${count}`}), statusText ? tag([statusText, tone]) : null), list, foot);
+    // Another tab may have decided this proposal. Keep unsent wording available for copying in that case.
+    const recovery = saved && message.status !== 'pending' ? h('div', {class: 'card-row'},
+      h('strong', {text: 'Сохранён ваш вариант. Сверьте с принятым решением.'}),
+      Object.entries(saved).map(([i, value]) => h('div', {}, h('span', {class: 'section-label', text: message.patches[i]?.label}),
+        h('pre', {class: 'material-text', text: value}))),
+      h('button', {type: 'button', class: 'button small', text: 'Убрать сохранённый вариант', onClick: () => { keepDraft(key, null); render(); }})) : null;
+    return h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('span', {class: 'title', text: `Правки текста · ${count}`}), statusText ? tag([statusText, tone]) : null), list, recovery, foot);
   }
   function collect(message) {
     const values = {};
@@ -319,6 +393,8 @@ const Content = (() => {
       checks.map((c) => h('div', {class: 'claim'}, tag(c.severity === 'block' ? ['Исправить', 'del'] : ['Внимание', 'warn']), h('span', {text: c.message}))));
   }
   function generationPanel() {
+    // The approved concept's start response has a version, but no content or handoff yet.
+    if (!active()) return null;
     const version = (S.content.content_version || '0.0').split('.').map(Number);
     if (version[0] < 1 && version[1] < 11) return null;
     const preferences = S.content.handoff.generation || {};
@@ -345,25 +421,46 @@ const Content = (() => {
       return assistant('работаю', h('div', {class: 'progress'}, h('span', {class: 'spinner', 'aria-hidden': 'true'}), h('span', {text: `${S.content.busy}…`})),
         h('p', {class: 'hint', text: step.text}));
     }
-    const chips = [];
-    if (step.action) chips.push(chip(step.button, () => advance(step.action, step.number, step.button), 'primary'));
-    (step.alternatives || []).forEach((a) => chips.push(chip(a.button, () => advance(a.action, a.number === undefined ? null : a.number, a.button))));
+    const routeChoice = h('summary', {text: 'Продолжить подготовку проекта без разбора замечаний'});
+    const alternate = h('details', {class: 'goals'}, routeChoice);
+    let previousPriority;
+    const projectReview = ProjectReview.panel((priority) => {
+      // A reviewer may deliberately continue in demo mode. Keep this choice stable while the report repaints.
+      if (previousPriority === priority) return;
+      previousPriority = priority;
+      alternate.open = !priority;
+      routeChoice.hidden = !priority;
+    });
+    const finalActions = projectReview && ['run_review', 'assemble'].includes(step.action);
+    const chips = [], bypass = [];
+    const acceptance = projectReview && ['approve_support', 'assemble'].includes(step.action);
+    if (step.action) (acceptance ? bypass : chips).push(chip(step.button, () => advance(step.action, step.number, step.button), finalActions || acceptance ? '' : 'primary'));
+    (step.alternatives || []).forEach((a) => (projectReview && a.action === 'assemble' ? bypass : chips)
+      .push(chip(a.button, () => advance(a.action, a.number === undefined ? null : a.number, a.button))));
     if (step.edit_hint) chips.push(chip('Поправить текст', () => askForEdits(step.edit_hint)));
     const version = (S.content.content_version || '0.0').split('.').map(Number);
     if (S.content.exists && !S.content.assembled_at && (version[0] >= 1 || version[1] >= 11)) {
-      chips.push(chip('Подготовить весь черновик', () => advance('prepare_draft', null, 'Подготовить весь черновик')));
-      if (S.content.batch_prepared) chips.push(chip('Согласовать комплект целиком', () => advance('approve_bundle', null, 'Согласовать комплект целиком')));
+      if (!step.bundle_written) chips.push(chip('Подготовить весь черновик', () => advance('prepare_draft', null, 'Подготовить весь черновик')));
+      if (step.bundle_revision || (step.project_review === undefined && S.content.batch_prepared)) {
+        (projectReview ? bypass : chips).push(chip('Согласовать комплект целиком', () => advance('approve_bundle', null, 'Согласовать комплект целиком', step.bundle_revision)));
+      }
     }
     chips.push(...downloads());
-    if (S.content.exists) chips.push(h('a', {class: 'chip-action ghost',
+    if (S.content.exists && !projectReview) chips.push(h('a', {class: 'chip-action ghost',
       href: `evaluation?run=${encodeURIComponent(S.content.id)}${S.thread ? `&thread=${encodeURIComponent(S.thread.id)}` : ''}`,
       text: 'Проверка по 56 критериям', target: '_blank', rel: 'noopener'}));
     const run = latest();
     if (run) chips.push(h('a', {class: 'chip-action ghost', href: `api/runs/${run.id}/export/md`, text: 'Скачать замысел'}));
+    const guidance = h('p', {class: 'prose'}, h('b', {text: `${step.title}. `}), step.text);
+    if (acceptance) alternate.append(guidance);
+    if (bypass.length) alternate.append(h('div', {class: 'suggestions'}, bypass));
     return assistant('что дальше',
-      h('p', {class: 'prose'}, h('b', {text: `${step.title}. `}), step.text),
+      projectReview,
+      finalActions ? h('p', {class: 'hint', text: 'После разбора замечаний передайте согласованные правки авторским критикам. В деморежиме этап выбирает методолог.'}) : null,
+      acceptance ? null : guidance,
       checksNode(),
       h('div', {class: 'suggestions', role: 'group', 'aria-label': 'Что можно сделать дальше'}, chips),
+      bypass.length ? alternate : null,
       generationPanel(),
       h('small', {class: 'route', text: step.route}));
   }
@@ -374,7 +471,8 @@ const Content = (() => {
     const tasksDone = c.handoff.tasks.every((p) => approved(c.tasks.find((t) => t.number === p.number)));
     const list = [...(c.styled ? [['Стиль', approved(c.style)]] : []), ['Название', approved(c.summary)], ['Задания и материалы', tasksDone && c.materials.every((m) => m.status === 'approved')],
       ['Теория и введение', approved(c.theory) && approved(c.frame)],
-      ['Критики', Boolean(c.review)], ['README', Boolean(c.assembled_at)]];
+      ...(c.next_step?.project_review ? [['Проверка 1–56', ProjectReview.complete()]] : []),
+      ['Критики', Boolean(c.review) && !c.review_stale], ['README', Boolean(c.assembled_at)]];
     return {list, current: list.findIndex(([, done]) => !done)};
   }
 
@@ -383,13 +481,14 @@ const Content = (() => {
     const run = latest();
     S.content = run && run.status === 'approved' ? await load(run.id) : null;
   }
-  function advance(action, number, label) {
+  function advance(action, number, label, revision) {
     waiting(label, 'Запускаю…');
     return act(async () => {
       try {
         const body = {action, number: number === undefined ? null : number};
         S.content = action === 'start' ? await post(`api/content/${encodeURIComponent(latest().id)}/start`)
-          : ['prepare_draft', 'approve_bundle'].includes(action) ? await post(url(action === 'prepare_draft' ? '/prepare-draft' : '/approve-bundle'), {})
+          : action === 'prepare_draft' ? await post(url('/prepare-draft'), {})
+          : action === 'approve_bundle' ? await post(url('/approve-bundle'), revision ? {revision} : {})
           : await post(url('/advance'), body);
       } finally { done(); }
       render(true); schedulePoll();
@@ -405,9 +504,24 @@ const Content = (() => {
     S.content = await post(url('/messages'), {text});
   }
   function decide(message, verdict, values) {
+    const key = editKey(message), runId = S.content.id;
     return act(async () => {
-      S.content = await post(url(`/messages/${message.id}/decision`), {verdict, values: values || {}});
-      S.editing = null; render(); schedulePoll();
+      let next;
+      try {
+        next = await post(url(`/messages/${message.id}/decision`), {verdict, values: values || {}});
+      } catch (error) {
+        // A lost response may follow a committed write. Read the current decision before offering a retry.
+        const fresh = await load(runId);
+        if (S.content?.id !== runId) return;
+        if (fresh) S.content = fresh;
+        const decision = fresh?.messages.find((m) => m.id === message.id);
+        const matches = verdict === 'apply' && decision?.status === 'applied' &&
+          decision.patches.every((patch, i) => JSON.stringify(patch.after) === JSON.stringify(values?.[i] ?? message.patches[i].after));
+        if (!matches) throw error;
+        next = fresh;
+      }
+      keepDraft(key, null);
+      if (S.content?.id === runId) { S.content = next; S.editing = null; render(); schedulePoll(); }
     });
   }
   async function poll() {

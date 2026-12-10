@@ -56,7 +56,7 @@ from content_factory.generation.agents.translator import TranslatorAgent
 logger = get_logger("readme-translate")
 router = APIRouter()
 
-SUPPORTED_LANGUAGES = {"ru", "en", "kg", "uz", "tg"}
+SUPPORTED_LANGUAGES = {"ru", "en", "kg", "uz", "tg", "zh-cn"}
 MARKDOWN_DOCUMENT_EXTENSIONS = {".md", ".markdown"}
 
 

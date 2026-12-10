@@ -40,7 +40,8 @@ def test_a_repository_is_a_case_of_one_etalon(tmp_path):
     ("answers.yaml", "просто текст\n", "x/answers.yaml: ожидается «ключ: значение»"),
     ("answers.yaml", "a: " + "б" * 100_000 + "\n", "x/answers.yaml: больше 200 КБ"),
     ("meta.yaml", "note: " + "[" * 3000 + "]" * 3000 + "\n", "x/meta.yaml: не читается как YAML (RecursionError)"),
-])
+], ids=["invalid-split", "invalid-fields", "mapping-required", "invalid-yaml", "invalid-answers",
+        "oversized-answers", "recursive-yaml"])
 def test_what_is_wrong_with_the_files_of_a_case_names_the_file(tmp_path, name, text, said):
     written(tmp_path / "x" / "etalon")
     (tmp_path / "x" / name).write_text(text, encoding="utf-8")

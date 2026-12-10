@@ -408,9 +408,13 @@ def test_a_mark_is_lifted_for_the_style_the_proposal_leaves_the_project_in():
     assert lifted(stale.model_copy(deep=True), change("style", "profile", "рабочая легенда"), story, context) == []
 
 
-def test_a_task_is_marked_with_the_style_it_was_asked_in(client, model):  # noqa: F811
+@pytest.mark.parametrize("version", ["0.13", "0.14"])
+def test_a_task_is_marked_with_the_style_it_was_asked_in(client, model, version):  # noqa: F811
     run_id = str(uuid4())
     begin(client, run_id)
+    saved = store.load(run_id)
+    saved.content_version = version
+    store.save(saved)
     answer = model.generate
 
     async def meanwhile(schema, system, payload):
@@ -424,8 +428,15 @@ def test_a_task_is_marked_with_the_style_it_was_asked_in(client, model):  # noqa
 
     model.generate = meanwhile
     view = advance(client, run_id, "approve_summary")
-    assert view["style"]["profile"] == "quest" and view["tasks"][0]["written_in"] == "legend"
-    assert [c["part"] for c in view["checks"] if c["code"] == "style"] == ["style", "task:1"]
+    assert view["style"]["profile"] == "quest"
+    if version == "0.13":
+        assert view["tasks"][0]["written_in"] == "legend"
+        assert [c["part"] for c in view["checks"] if c["code"] == "style"] == ["style", "task:1"]
+    else:
+        assert view["tasks"] == []
+        saved = store.load(run_id)
+        assert saved.task_guard_audits[-1].state == "stale"
+        assert saved.task_guard_audits[-1].initial.title and not saved.task_guard_audits[-1].installed
 
 
 def test_yes_to_the_assistants_own_question_is_an_answer_even_while_the_story_is_asked_about(client, model):  # noqa: F811
@@ -540,7 +551,7 @@ def test_the_writers_read_the_style_the_project_is_told_in(client, model, review
     advance(client, run_id, "switch_style")
     walk(client, run_id)
     frozen = store.load(run_id).prompt_snapshots
-    assert STYLED == {"summary", "task", "theory_plan", "theory", "frame", "material", "critic", "revise"}
+    assert STYLED == {"summary", "task", "task_repair", "theory_plan", "theory", "frame", "material", "critic", "revise"}
     for name, system, payload in [*model.calls, *reviewer.calls]:
         # Only prose-writing calls get the new presentation preference; critics keep their frozen instructions.
         suffix = "\n" + store.load(run_id).handoff.generation.instruction()
@@ -828,7 +839,7 @@ def test_a_line_of_the_model_that_is_no_example_does_not_cost_the_task(client, m
     said = message["text"]
     # Said after what the message says of the task and its materials, not instead of it; the model and its count stay.
     assert said.startswith("Задание 1 «") and "Понадобятся материалы: " in said
-    assert (message["model"], message["input_tokens"], message["output_tokens"]) == ("fake-model", 100, 50)
+    assert (message["model"], message["input_tokens"], message["output_tokens"]) == ("fake-model", 200, 100)
     assert said.endswith(f"В примеры не взял строки, написанные не как «ввод → вывод»: «просто текст без стрелки»; «{long.strip()[:80]}». "
                          "Нужны — пришлите их в чат в этом виде.")
 

@@ -11,6 +11,8 @@ from project_generator_lab.concept.thread import Message, Thread
 from project_generator_lab.content.models import ContentDraft
 from project_generator_lab.core.contracts import STORED_SCHEMA
 from project_generator_lab.core.storage import Locks, parse_stored
+from project_generator_lab.engagement.models import EngagementReport
+from project_generator_lab.engagement.repair_models import Repair
 from project_generator_lab.evaluation.models import Evaluation
 from pydantic import ValidationError
 
@@ -79,12 +81,12 @@ def test_an_unknown_field_in_a_file_of_this_or_an_older_release_is_still_refused
 # here. A rollback to the previous release then reads the new files, leaving new fields out (see above). New values of a
 # Literal, a changed type or a tighter limit are not fixed by that: such a rollback needs the data backup
 # (deploy/README.md).
-SHAPES = {1: "befb3b90", 2: "286842e2", 3: "d9fe9b72", 4: "ab2471a9", 5: "7bc9282f", 6: "d9e95895", 7: "06ce175b"}
+SHAPES = {1: "befb3b90", 2: "286842e2", 3: "d9fe9b72", 4: "ab2471a9", 5: "7bc9282f", 6: "d9e95895", 7: "06ce175b", 8: "2e7d083a", 9: "8eb0d5f1", 10: "003dedeb", 11: "8d01e855", 12: "59f2b322"}
 
 
 def test_the_stored_fields_match_the_schema_number():
     # Since schema 7 the evaluation artifacts participate in the same rollback contract.
-    schemas = [model.model_json_schema() for model in (Thread, Run, ContentDraft, Evaluation)]
+    schemas = [model.model_json_schema() for model in (Thread, Run, ContentDraft, Evaluation, EngagementReport, Repair)]
     digest = hashlib.sha256(json.dumps(schemas, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:8]
     assert SHAPES.get(STORED_SCHEMA) == digest, (
         f"Поля сохраняемых файлов изменились (отпечаток {digest}): увеличьте STORED_SCHEMA в core/contracts.py "

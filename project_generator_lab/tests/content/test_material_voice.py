@@ -45,7 +45,7 @@ def said(draft):
 
 def test_the_writer_of_a_task_is_asked_to_write_the_line_to_the_learner():
     frozen = writer.snapshot()
-    assert writer.CONTENT_VERSION == "0.11"
+    assert writer.CONTENT_VERSION == "0.14"
     assert "purpose — одна фраза участнику на «ты»: что он делает с этим файлом" in frozen["task"]
     assert "стоит в таблице материалов README, и читает её сам участник" in frozen["task"] and "purpose — что участник с ним делает" not in frozen["task"]
 

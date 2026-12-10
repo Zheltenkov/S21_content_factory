@@ -6,7 +6,7 @@ const run = query.get('run') || '';
 const validId = (id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 const endpoint = `api/content/${encodeURIComponent(run)}/evaluation`;
 const labels = {pending:'Не проверено',assessed:'Оценено',not_applicable:'Неприменимо',no_data:'Нет исходных данных',unverified:'Не подтверждено',error:'Сбой проверки'};
-const methods = {code:'Проверка кодом',model:'Анализ моделью',execution:'Нужно выполнение'};
+const methods = {code:'Проверка кодом',model:'Анализ моделью',execution:'Нужно выполнение',validation:'Проверка сохранённого результата'};
 const recommendations = {insufficient:'Недостаточно подтверждённых данных',rework:'Требуется доработка',targeted_revision:'Нужна адресная доработка',preliminary:'Предварительная оценка',ready_recommended:'Рекомендовано к рассмотрению',stale:'Отчёт относится к прежней версии'};
 let data = null, timer = null, selectedQuote = '', busy = false, settingsLoaded = false, renderedIdentity = '';
 function el(tag, attributes = {}, ...children) {
@@ -61,12 +61,16 @@ function criterionCard(c) {
   const v = verdict(c.number), details = el('details',{class:'criterion','data-number':c.number});
   details.append(el('summary',{},el('span',{class:'number',text:String(c.number).padStart(2,'0')}),
     el('span',{},el('span',{class:'criterion-title',text:c.title}),el('span',{class:'group',text:c.section})),el('span',{class:'result'},badge(v))));
-  const body = el('div',{class:'criterion-body'},el('p',{class:'muted',text:`${methods[v.method] || 'Проверка не выполнялась'}${v.reused ? ' · результат повторно использован: зависимости не изменились' : ''}`}),
+  const body = el('div',{class:'criterion-body'},el('p',{class:'muted',text:`${methods[v.method] || (v.state === 'pending' ? 'Ожидает проверки' : 'Способ проверки не указан')}${v.reused ? ' · результат повторно использован: зависимости не изменились' : ''}`}),
     el('p',{text:v.reason || 'Проверка ожидает выполнения.'}));
   if (c.number <= 40 && v.confirmed_blocker) body.append(el('p',{class:'badge bad',text:'Критическое замечание по правилам профиля'}));
-  if (v.evidence_valid === false) body.append(el('p',{class:'notice warning',text:'Цитаты не подтвердились. Оценка модели не принята.'}));
+  if (v.evidence_valid === false) body.append(el('p',{class:'notice warning',text:'Основание оценки не подтверждено. Сверьте исходное утверждение и цитату перед решением о правке.'}));
   for (const e of v.evidence || []) body.append(el('div',{class:'evidence'},sourceButton(e),el('blockquote',{text:e.quote})));
-  if (v.suggestion) body.append(el('h3',{text:'Что изменить'}),el('p',{text:v.suggestion}));
+  // A first-pass suggestion may remain in the audit even after a critic refutes it.
+  if (v.suggestion && (v.state === 'assessed' || v.state === 'no_data' || c.number > 40)) {
+    const title = c.number > 40 ? 'Вопрос для обсуждения' : v.state === 'no_data' ? 'Что уточнить для проверки' : 'Что изменить';
+    body.append(el('h3',{text:title}),el('p',{text:v.suggestion}));
+  }
   body.append(el('details',{class:'rubric'},el('summary',{text:c.number <= 40 ? 'Основания оценки по документу' : 'Ориентиры для обсуждения'}),
     el('p',{text:`${c.number <= 40 ? '+1' : 'Ориентир качества'}: ${c.fulfilled}`}),el('p',{text:`${c.number <= 40 ? '0' : 'Что стоит уточнить'}: ${c.partial}`}),el('p',{text:`${c.number <= 40 ? '−1' : 'Возможная проблема'}: ${c.failed}`}),
     c.requires_confirmation ? el('p',{text:`Нужно дополнительное подтверждение: ${c.requires_confirmation}.`}) : null));
@@ -104,6 +108,12 @@ function findingCard(finding) {
     ...(finding.criteria || []).map((n) => el('button',{type:'button',class:'source-button',text:String(n),onClick:() => openCriterion(n)}))));
   if (finding.suggestion) card.append(el('p',{text:finding.suggestion}));
   if (finding.basis === 'criterion') card.append(el('p',{class:'muted',text:'Отдельная запись: общая причина с другими замечаниями не подтверждена.'}));
+  if (finding.basis === 'shared_cause') {
+    const details = el('details',{},el('summary',{text:'Одна причина: наблюдения по связанным критериям'}));
+    for (const observation of finding.observations || []) details.append(el('h4',{text:`Критерий ${observation.criterion}`}),
+      el('p',{text:observation.reason}),el('p',{text:observation.suggestion || ''}));
+    card.append(details);
+  }
   for (const e of finding.evidence || []) card.append(finding.basis === 'missing_dependency' ?
     el('p',{class:'muted'},'Основание: ',sourceButton(e)) : el('div',{class:'evidence'},sourceButton(e),el('blockquote',{text:e.quote})));
   return card;
@@ -115,6 +125,36 @@ function renderFindings(summary) {
   $('#reviewQueue').replaceChildren(...(queue.length ? [el('h3',{text:'Нужно проверить основания замечаний'}),...queue.map((v) => el('article',{class:'finding'},
     el('button',{type:'button',class:'source-button',text:`Критерий ${v.criterion}`,onClick:() => openCriterion(v.criterion)}),el('p',{text:v.reason}),
     el('p',{class:'muted',text:'Цитата не подтверждена. Замечание сохранено для разбора и не считается доказанным дефектом.'})))] : []));
+  const identityGaps = summary.cause_identity_gaps || [];
+  if (identityGaps.length) $('#reviewQueue').append(
+    el('h3',{text:'Требуется уточнить общую причину'}),
+    el('p',{class:'muted',text:'Не установлено, дубли это или разные причины. Замечания не объединены автоматически; число групп и рекомендация не изменены.'}),
+    ...identityGaps.map((gap) => {
+      const card = el('article',{class:'finding'},el('span',{class:'badge warn',text:'Общий объект не подтверждён'}),
+        el('div',{class:'finding-links'},el('span',{text:'Отдельные замечания: '}),
+          ...(gap.criteria || []).map((number) => el('button',{type:'button',class:'source-button',text:`Критерий ${number}`,onClick:() => openCriterion(number)}))),
+        el('p',{text:gap.reason || 'Уточните объект, из-за которого возникли замечания.'}));
+      if (gap.anchor) card.append(el('div',{class:'rubric'},sourceButton(gap.anchor),el('blockquote',{text:gap.anchor.quote})));
+      return card;
+    }));
+}
+
+function renderEvidenceAudit() {
+  const audits = data.batch_audits || [];
+  const changes = audits.flatMap((audit) => audit.citation_changes || []);
+  const target = $('#evidenceAudit');
+  if (!target) return;
+  target.replaceChildren();
+  if (!changes.length) return;
+  const details = el('details',{},el('summary',{text:`Исправленные ссылки на цитаты: ${changes.length}`}));
+  details.append(el('p',{class:'muted',text:'Меняется только свидетельство. Первоначальный ответ сохранён в JSON отчёта; сама цитата ещё не доказывает смысловую верность вывода.'}));
+  for (const change of changes) {
+    details.append(el('h4',{text:change.location}),
+      el('p',{text:`Было: ${change.before.unit}`}),el('blockquote',{text:change.before.quote}),
+      el('p',{text:`Стало: ${change.after.unit}`}),el('blockquote',{text:change.after.quote}));
+    if (change.explanation) details.append(el('p',{text:`Связь с требованием: ${change.explanation}`}));
+  }
+  target.append(details);
 }
 function render() {
   const identity = data.exists ? `${data.id}:${data.snapshot.digest}` : '';
@@ -146,6 +186,10 @@ function render() {
     $('#sectionFilter').dataset.ready = '1';
   }
   const s = data.summary;
+  const thread = query.get('thread') || '';
+  const canReturn = Boolean(s && validId(thread) && validId(run));
+  $('#chatReviewLink').hidden = !canReturn;
+  if (canReturn) $('#chatReviewLink a').href = './?' + new URLSearchParams({thread,review:run}) + '#project-review';
   if (s && !s.incomplete && ['partial','interrupted'].includes(data.state)) $('#state').textContent = 'Требования проверены · обзор не завершён';
   if (s) {
     $('#title').textContent = data.snapshot.title;
@@ -153,11 +197,14 @@ function render() {
     const notice = $('#recommendation'); notice.hidden = false;
     notice.className = `notice ${s.recommendation === 'rework' ? 'danger' : s.recommendation === 'ready_recommended' ? 'success' : 'warning'}`;
     notice.replaceChildren(el('h2',{text:recommendations[s.recommendation]}),el('p',{text:s.stale ? 'Текст, входные данные или правила изменились. Повторите проверку текущей версии; прежние оценки сохранены для старого снимка.' : s.blockers.length ? `Есть критический дефект; затронуты критерии: ${s.blockers.join(', ')}. Подробности и связанные требования — ниже. В демонстрационном режиме продолжать работу можно.` : s.incomplete ? 'Часть условий ещё не подтверждена. Подтверждённые замечания и полнота проверки показаны отдельно. Продолжать работу с проектом можно.' : 'Это экспериментальная рекомендация для методолога. Автоматическое согласование проекта не выполняется.'}));
-    $('#metrics').replaceChildren(metric('Проверка требований · 1–40',`${s.assessed} / ${s.applicable}`,`Неприменимо: ${s.counts.not_applicable || 0} · осталось проверить: ${s.unverified}`),
-      metric('Подтверждено выполнено',String(s.fulfilled || 0),`Не выполнено требований: ${s.problems} · частично: ${s.partial}`),
+    const missing = ['unverified','no_data','error','pending'].filter((key) => s.counts[key])
+      .map((key) => `${labels[key]}: ${s.counts[key]}`).join(' · ');
+    $('#metrics').replaceChildren(metric('Проверка требований · 1–40',`${s.assessed} / ${s.applicable}`,`Без оценки: ${s.unverified}. ${missing ? missing + '. ' : ''}Неприменимо: ${s.counts.not_applicable || 0}`),
+      metric('Подтверждено выполнено',String(s.fulfilled || 0),`Не выполнено требований: ${s.criterion_problems ?? s.problems} · частично: ${s.criterion_partial ?? s.partial}`),
       metric('Группы замечаний',String(s.finding_count || 0),`Критических: ${s.finding_counts?.critical || 0} · прочих дефектов: ${s.finding_counts?.defect || 0} · частичных: ${s.finding_counts?.partial || 0}`),
       metric('Экспертный обзор · 41–56',`${s.reviewed} / ${s.review_total}`,'Рассмотрено · без баллов и влияния на итог'));
     renderFindings(s);
+    renderEvidenceAudit();
     $('#meta').textContent = `Правила итога ${s.policy_version || '—'} · профиль ${data.profile.version} · ${data.model || 'Проверки кодом'} · вызовов в этом запуске: ${data.calls} · повторно использовано критериев: ${(data.verdicts || []).filter((v) => v.reused).length}`;
     $('#exports').hidden = false;
     $('#exportMd').href = `${endpoint}/export/md`; $('#exportJson').href = `${endpoint}/export/json`;
@@ -204,5 +251,6 @@ for (const id of ['#statusFilter','#sectionFilter','#search']) $(id).addEventLis
 $('#sourceSelect').addEventListener('change',() => showSource({unit:$('#sourceSelect').value,quote:''}));
 $('#fullSource').addEventListener('click',() => showSource({unit:$('#sourceSelect').value,quote:selectedQuote},true));
 window.addEventListener('beforeunload',() => clearTimeout(timer));
+window.addEventListener('project-content-checked',() => { if (validId(run) && !busy) refresh(); });
 if (validId(query.get('thread') || '')) $('#back').href = `./?thread=${encodeURIComponent(query.get('thread'))}`;
 if (validId(run)) refresh(); else { error('Откройте проверку из проекта с подготовленным контентом.'); $('#state').textContent = 'Нет проекта'; }

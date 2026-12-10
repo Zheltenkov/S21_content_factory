@@ -10,15 +10,25 @@ from ..content import checks
 from ..content.checks import Check
 from ..content.models import ContentDraft, now
 from ..core.llm import ModelClient, ModelUnavailable
-from . import registry, store
+from . import citations, critical_review, registry, store, task_alignment
 from .context import MAX_EVIDENCE_ROUNDS, ContextLimit, pack, retrieve
-from .inputs import contract, missing_for
-from .models import Evaluation, EvaluationBatch, Evidence, OutcomeMapping, Snapshot, Verdict
+from .context_basis import qualify
+from .inputs import contract, exposure_qualification, missing_for
+from .models import (
+    BatchAudit,
+    CriticalDecision,
+    Evaluation,
+    EvaluationBatch,
+    Evidence,
+    OutcomeMapping,
+    Snapshot,
+    Verdict,
+)
 from .policy import SCORED_THROUGH
 from .resources import path_issues
 from .snapshot import hashed
 
-VERSION = "1.3"
+VERSION = "1.7"
 PROMPT = Path(__file__).with_name("prompt.md")
 BATCH_SIZE = 8
 MAX_CONTEXT_CHARS = 400_000
@@ -45,7 +55,7 @@ def dependency(number: int, snapshot: Snapshot) -> str:
 def initial(draft: Subject, snapshot: Snapshot, model: str, use_model: bool) -> Evaluation:
     profile = registry.load()
     result = Evaluation(run_id=draft.id, owner_id=draft.owner_id, profile=profile, profile_digest=registry.digest(profile),
-                        engine_version=VERSION, prompt_digest=hashed(PROMPT.read_text(encoding="utf-8")), snapshot=snapshot,
+                        engine_version=VERSION, prompt_digest=prompt_digest(), snapshot=snapshot,
                         model=model, use_model=use_model,
                         verdicts=[Verdict(criterion=c.number, dependency=dependency(c.number, snapshot)) for c in profile.criteria])
     missing = {f.path for f in snapshot.files if not f.present and f.role == "issued"}
@@ -118,6 +128,12 @@ def initial(draft: Subject, snapshot: Snapshot, model: str, use_model: bool) -> 
     return result
 
 
+def prompt_digest() -> str:
+    """The report is stale if any of its model instructions changed."""
+    return hashed("\n".join(p.read_text(encoding="utf-8") for p in
+                            (PROMPT, citations.PROMPT, critical_review.PROMPT, task_alignment.PROMPT)))
+
+
 def evidence_errors(references: list[Evidence], snapshot: Snapshot, visible: dict[str, list[str]] | None = None) -> list[str]:
     units = {u.id: u for u in snapshot.units}
     return [reference.unit for reference in references
@@ -135,10 +151,12 @@ def validated_outcomes(mappings: list[OutcomeMapping], snapshot: Snapshot, visib
         item = matches[0].model_copy(deep=True)
         allowed = set(item.tasks) - set(snapshot.optional_tasks)
         valid = bool(allowed) and set(item.tasks) <= set(snapshot.task_numbers) and not set(item.tasks) & set(snapshot.optional_tasks)
+        bindings_valid = valid
         for refs, fields in ((item.action, {"steps"}), (item.result, {"result", "expected"}), (item.peer, {"peer_checks", "check"})):
-            valid = valid and bool(refs) and not evidence_errors(refs, snapshot, visible)
-            valid = valid and all(r.unit in {f"task:{n}:{f}" for n in allowed for f in fields} for r in refs)
-        if item.status == "gap" and evidence_errors([*item.action, *item.result, *item.peer], snapshot, visible):
+            bound = not evidence_errors(refs, snapshot, visible) and all(r.unit in {f"task:{n}:{f}" for n in allowed for f in fields} for r in refs)
+            bindings_valid = bindings_valid and bound
+            valid = valid and bool(refs) and bound
+        if item.status == "gap" and (not bindings_valid or not (item.action or item.result or item.peer)):
             item.status = "uncertain"
             item.reason += " Цитаты заявленного разрыва не подтвердились."
         if item.status == "confirmed" and not valid:
@@ -148,7 +166,8 @@ def validated_outcomes(mappings: list[OutcomeMapping], snapshot: Snapshot, visib
     return found
 
 
-def accept(report: Evaluation, batch: EvaluationBatch, expected: list[int], visible: dict[str, list[str]] | None = None) -> None:
+def accept(report: Evaluation, batch: EvaluationBatch, expected: list[int], visible: dict[str, list[str]] | None = None,
+           critical: list[CriticalDecision] | None = None, audit: BatchAudit | None = None) -> None:
     # Partial or duplicate model responses affect only their own criteria, never produce implicit passes.
     if any(item.criterion not in expected for item in batch.results):
         for number in expected:
@@ -166,11 +185,56 @@ def accept(report: Evaluation, batch: EvaluationBatch, expected: list[int], visi
         verdict.state, verdict.mark = item.state, item.mark if scored and item.state == "assessed" else None
         verdict.reason, verdict.suggestion, verdict.method = item.reason, item.suggestion, "model"
         verdict.evidence = item.evidence
+        verdict.context_basis = item.context_basis
+        verdict.delivery_claims = list(item.delivery_claims)
+        cause_refs = [item.cause.anchor, *([item.cause.object_ref] if item.cause.object_ref else [])] if item.cause else []
+        verdict.cause = item.cause if item.cause and not evidence_errors(cause_refs, report.snapshot, visible) else None
         bad = evidence_errors(item.evidence, report.snapshot, visible)
         if item.state == "assessed" and (scored and item.mark is None or not item.evidence or bad):
             verdict.state, verdict.mark, verdict.evidence_valid = "unverified", None, False
             verdict.reason += " Оценка не принята: нет проверяемого основания или цитата не совпадает с источником."
         criterion = report.profile.criteria[n - 1]
+        if verdict.state == "assessed" and verdict.cause and verdict.cause.kind in {"unknown_input", "environment"}:
+            verdict.state = "no_data" if verdict.cause.kind == "unknown_input" else "unverified"
+            verdict.mark = None
+            verdict.reason += " Основание описывает неизвестное условие, а не установленный дефект готового задания."
+        if verdict.state == "assessed" and verdict.mark in {-1, 0}:
+            exposure = exposure_qualification(n, item.evidence, item.delivery_claims, report.snapshot)
+            if exposure:
+                verdict.state, verdict.mark, verdict.confirmed_blocker = exposure.state, None, False
+                verdict.reason += " " + exposure.reason
+                verdict.suggestion = exposure.question
+            qualification = qualify(n, verdict.context_basis, report.snapshot, visible)
+            if qualification:
+                verdict.state, verdict.mark = qualification.state, None
+                verdict.reason += " " + qualification.reason
+                verdict.suggestion = qualification.question
+        if n == 26 and verdict.state == "assessed" and verdict.mark in {-1, 0}:
+            # A literal citation alone does not prove a mismatch: compare permitted task outcomes with the actual check.
+            comparison = audit.alignment if audit and audit.alignment_state == "completed" else None
+            comparison_visible = audit.alignment_visible if audit else {}
+            requirement = comparison.requirement if comparison else None
+            check = comparison.check if comparison else None
+            task_field = requirement.unit.split(":") if requirement else []
+            task_requirement = bool(requirement and
+                (len(task_field) == 3 and task_field[0] == "task" and task_field[1].isdigit()
+                 and task_field[2] in {"goal", "context", "steps", "expected", "result", "constraints", "examples"}
+                 or any(u.id == requirement.unit and u.kind == "readme" for u in report.snapshot.units)))
+            check_field = check.unit.split(":") if check else []
+            actual_check = bool(check and
+                (len(check_field) == 3 and check_field[0] == "task" and check_field[1].isdigit()
+                 and check_field[2] in {"peer_checks", "check"}
+                 or any(u.id == check.unit and u.kind == "checklist" for u in report.snapshot.units)))
+            same_task = not (len(task_field) == 3 and len(check_field) == 3
+                             and task_field[0] == check_field[0] == "task" and task_field[1] != check_field[1])
+            bound = bool(requirement and check and task_requirement and actual_check and same_task and
+                         not evidence_errors([requirement, check], report.snapshot, comparison_visible))
+            if not comparison or comparison.disposition != "supported" or not bound:
+                verdict.state, verdict.mark, verdict.confirmed_blocker = "unverified", None, False
+                verdict.reason += " Сверка задания и чек-листа: " + (comparison.reason if comparison else "Отдельное подтверждение расхождения не получено.")
+                verdict.suggestion = ("Правка проекта по этому основанию не обоснована; повторите оценку критерия без отклонённой претензии."
+                                      if comparison and comparison.disposition == "refuted" else
+                                      "Уточните расхождение по исходным условиям задания, допустимым результатам и фактическому чек-листу.")
         if verdict.mark == 1 and criterion.requires_confirmation:
             verdict.mark = 0
             verdict.reason += f" Для +1 требуется: {criterion.requires_confirmation}."
@@ -178,17 +242,42 @@ def accept(report: Evaluation, batch: EvaluationBatch, expected: list[int], visi
             verdict.state, verdict.mark = "unverified", None
             verdict.reason += " Полнота исходных данных или комплекта не подтверждена."
         inputs = contract(report.snapshot)
+        if n == 35 and verdict.mark == 1 and inputs is not None and (
+                not inputs.distribution.available or any(f.delivery == "unknown" for f in inputs.files.values())):
+            verdict.state, verdict.mark = "unverified", None
+            verdict.reason += " Без полного подтверждения состава выдачи нельзя подтвердить безопасность всего комплекта."
         if inputs is not None and item.delivery_claims:
             unknown = [path for path in item.delivery_claims if path not in inputs.files or inputs.files[path].delivery != "issued"]
             if unknown:
                 verdict.state, verdict.mark = "unverified", None
                 verdict.reason += " Вывод зависит от неподтверждённой выдачи файлов: " + ", ".join(unknown) + "."
-        verdict.confirmed_blocker = bool(scored and criterion.blocker and verdict.mark == -1 and (n != 20 or item.checked_answer_error))
+        verdict.confirmed_blocker = False
+        if scored and criterion.blocker and verdict.mark == -1 and (n != 20 or item.checked_answer_error):
+            # A literal quote verifies provenance; a separate judgment must establish critical scope.
+            decisions = [d for d in critical or [] if d.criterion == n]
+            decision = decisions[0] if len(decisions) == 1 else None
+            review_visible = audit.critical_visible.get(str(n), {}) if audit else visible
+            valid_review = bool(decision and decision.evidence and not evidence_errors(decision.evidence, report.snapshot, review_visible)
+                               and any(e.unit.startswith(("task:", "file:")) for e in decision.evidence))
+            valid_requirement = bool(decision and decision.requirement
+                and not evidence_errors([decision.requirement], report.snapshot, review_visible)
+                and any(u.id == decision.requirement.unit and u.kind == "inputs" for u in report.snapshot.units))
+            if decision and decision.disposition == "confirmed" and valid_review and valid_requirement:
+                verdict.confirmed_blocker, verdict.critical_review = True, "confirmed"
+            elif decision and decision.disposition == "local" and valid_review:
+                verdict.critical_review = "local"
+            else:
+                verdict.state, verdict.mark, verdict.critical_review = "unverified", None, "unverified"
+            verdict.reason += " Проверка критичности: " + (decision.reason if decision else "Отдельное подтверждение отсутствует.")
     if 3 in expected:
         report.outcomes = validated_outcomes(batch.outcomes, report.snapshot, visible)
         third = report.verdicts[2]
-        inconsistent = (third.mark in {0, 1} and any(m.status == "gap" for m in report.outcomes)
-                        or third.mark == 1 and any(m.status != "confirmed" for m in report.outcomes)
+        if third.critical_review == "unverified" or third.state == "no_data":
+            for mapping in report.outcomes:
+                if mapping.status == "gap":
+                    mapping.status = "uncertain"
+                    mapping.reason += " Независимое подтверждение заявленного разрыва не получено."
+        inconsistent = (third.mark in {0, 1} and any(m.status != "confirmed" for m in report.outcomes)
                         or third.mark == -1 and not any(m.status == "gap" for m in report.outcomes))
         if third.state == "assessed" and (not report.outcomes or inconsistent):
             third.state, third.mark = "unverified", None
@@ -204,12 +293,20 @@ async def run(report: Evaluation, draft: ContentDraft | None, client: ModelClien
               code_findings: list[Check] | None = None) -> None:
     try:
         if previous and compatible(previous, report) and not force:
+            if previous.snapshot.digest == report.snapshot.digest:
+                report.batch_audits = [a.model_copy(deep=True) for a in previous.batch_audits]
             for verdict in report.verdicts:
                 old = previous.verdicts[verdict.criterion - 1]
                 if verdict.state == "pending" and old.dependency == verdict.dependency and old.state not in {"pending", "error"}:
                     report.verdicts[verdict.criterion - 1] = old.model_copy(update={"reused": True})
                     if verdict.criterion == 3:
                         report.outcomes = previous.outcomes
+            # Incomplete secondary stages retain their original batch boundaries and saved first answer.
+            for saved_checkpoint in report.batch_audits:
+                if not saved_checkpoint.finished:
+                    for number in saved_checkpoint.criteria:
+                        report.verdicts[number-1].state = "pending"
+                        report.verdicts[number-1].mark = None
         pending = [v.criterion for v in report.verdicts if v.state == "pending"]
         # External repositories use the existing repository code layer, never a fabricated generator draft.
         if code_findings is not None:
@@ -224,14 +321,21 @@ async def run(report: Evaluation, draft: ContentDraft | None, client: ModelClien
                 report.verdicts[n - 1].reason = "Модельная проверка не выполнялась."
         else:
             # Finish scored checks before advisory review; malformed expert output must not fail a mixed batch.
-            groups = ([n for n in pending if n <= SCORED_THROUGH], [n for n in pending if n > SCORED_THROUGH])
-            batches = [group[start:start + BATCH_SIZE] for group in groups for start in range(0, len(group), BATCH_SIZE)]
+            resumable = [a.criteria for a in report.batch_audits if not a.finished]
+            covered = {n for numbers in resumable for n in numbers}
+            groups = ([n for n in pending if n <= SCORED_THROUGH and n not in covered],
+                      [n for n in pending if n > SCORED_THROUGH and n not in covered])
+            batches = [*resumable, *[group[start:start + BATCH_SIZE] for group in groups for start in range(0, len(group), BATCH_SIZE)]]
             for numbers in batches:
                 started = time.monotonic()
                 try:
                     packed = pack(report.snapshot, numbers, findings, MAX_CONTEXT_CHARS)
                     criteria = [report.profile.criteria[n - 1].model_dump() for n in numbers]
-                    for round_number in range(MAX_EVIDENCE_ROUNDS + 1):
+                    checkpoint = next((a for a in reversed(report.batch_audits) if a.criteria == numbers and not a.finished), None)
+                    if checkpoint:
+                        # Resume the saved first answer, including the exact fragments the judge saw.
+                        packed.visible = checkpoint.visible
+                    for round_number in range(0 if checkpoint else MAX_EVIDENCE_ROUNDS + 1):
                         payload = packed.text(criteria, MAX_CONTEXT_CHARS)
                         report.calls += 1
                         batch, metrics = await client.generate(EvaluationBatch, PROMPT.read_text(encoding="utf-8"), payload)
@@ -239,7 +343,10 @@ async def run(report: Evaluation, draft: ContentDraft | None, client: ModelClien
                         report.output_tokens += metrics.output_tokens or 0
                         report.elapsed_ms += metrics.elapsed_ms
                         if not batch.requests:
-                            accept(report, batch, numbers, packed.visible)
+                            checkpoint = BatchAudit(criteria=numbers, original=batch.model_copy(deep=True),
+                                                    corrected=batch.model_copy(deep=True), visible=packed.visible)
+                            report.batch_audits.append(checkpoint)
+                            store.save(report)
                             break
                         if round_number == MAX_EVIDENCE_ROUNDS:
                             # An unfinished evidence request is never a pass or a negative project grade.
@@ -258,6 +365,27 @@ async def run(report: Evaluation, draft: ContentDraft | None, client: ModelClien
                             report.notes.append("Дополнительное чтение: " + json.dumps(
                                 {"request":request.model_dump(),"result":{k:v for k,v in fragment.items() if k != "text"},
                                  "characters":len(text) if isinstance(text,str) else 0},ensure_ascii=False))
+                    if checkpoint:
+                        failures = report.failed_calls
+                        if not checkpoint.citations_checked:
+                            await citations.repair(report, checkpoint, packed, client)
+                            checkpoint.citations_checked = report.failed_calls == failures
+                            store.save(report)
+                        if checkpoint.alignment_state not in {"completed"} and report.failed_calls == failures:
+                            await task_alignment.review(report, checkpoint, client)
+                            store.save(report)
+                        if not checkpoint.critical_checked and report.failed_calls == failures:
+                            await critical_review.review(report, checkpoint, packed, client)
+                            checkpoint.critical_checked = checkpoint.critical_state in {"not_requested", "completed"}
+                        checkpoint.finished = (checkpoint.citations_checked and checkpoint.critical_checked
+                                               and checkpoint.alignment_state in {"not_requested", "completed"}
+                                               and report.failed_calls == failures)
+                        accept(report, checkpoint.corrected, numbers, packed.visible, checkpoint.critical, checkpoint)
+                        report.notes.extend(f"Пакет {numbers}: {note}" for note in checkpoint.notes)
+                        store.save(report)
+                        if report.failed_calls > failures:
+                            report.notes.append("Дополнительная проверка остановлена после сбоя; оставшиеся пакеты можно продолжить отдельно.")
+                            break
                 except ContextLimit as error:
                     for n in numbers:
                         report.verdicts[n - 1].state = "unverified"
@@ -276,7 +404,8 @@ async def run(report: Evaluation, draft: ContentDraft | None, client: ModelClien
                     report.notes.append("Модельная проверка остановлена после сбоя. Готовые результаты сохранены; повторный запуск продолжит оставшиеся проверки.")
                     break
                 store.save(report)
-        report.state = "partial" if any(v.state in {"pending", "error"} for v in report.verdicts) else "complete"
+        report.state = "partial" if (any(v.state in {"pending", "error"} for v in report.verdicts)
+                                     or any(not a.finished for a in report.batch_audits)) else "complete"
         report.completed_at = now()
     except asyncio.CancelledError:
         report.state = "interrupted"

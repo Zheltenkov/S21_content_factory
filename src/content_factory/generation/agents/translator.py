@@ -1037,6 +1037,17 @@ class TranslatorAgent:
         if target_language == "ru":
             return markdown
 
+        from copy import copy
+
+        from content_factory.translation.model_routing import translation_model_client
+
+        routed_client = translation_model_client(self.llm, target_language)
+        if routed_client is not self.llm:
+            # Preserve agent settings and the production workflow without mutating a shared client.
+            routed_agent = copy(self)
+            routed_agent.llm = routed_client
+            return routed_agent.translate(markdown, target_language, seed, translation_mode, progress_callback, strict)
+
         target_profile = get_translation_language_profile(target_language)
         target_lang_name = target_profile.prompt_label
         script_instruction = target_profile.script_instruction

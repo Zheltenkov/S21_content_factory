@@ -129,7 +129,9 @@ def read(root: Path, *, readme: str = "", checklist: str = "", skip: tuple[str, 
                 except (ValueError, OverflowError, csv.Error) as error:
                     notes.append(f"Профиль {name} не построен: {type(error).__name__}; исходный текст сохранён.")
         if name in {project.readme_file, project.checklist_file}:
-            inputs.files.setdefault(name,FileRole(purpose="instructions",delivery="issued",basis="declaration",sources=[f"file:{name}"]))
+            # A recognized filename supplies an intended purpose, not proof of publication to students.
+            inputs.files.setdefault(name,FileRole(purpose="reviewer" if name == project.checklist_file else "instructions",
+                                                 delivery="unknown",basis="location_hint",sources=[f"file:{name}"]))
     # Stable one-based IDs are aliases, never a rewrite of the numbering or instructions in the source.
     for number, (task, source) in enumerate(zip(tasks, project.readme.tasks, strict=True), 1):
         for field, text in (("title", source.title), ("steps", source.raw), ("result", result_text(source.raw,task.result)),

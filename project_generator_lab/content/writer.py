@@ -14,7 +14,7 @@ from typing import TypeVar
 from pydantic import BaseModel
 
 from ..core.generation import GenerationSettings, writing
-from ..core.llm import CallMetrics, ModelClient
+from ..core.llm import CallMetrics, ModelClient, ModelUnavailable
 from ..core.prompts import PromptStore
 from ..core.search import SearchClient
 from ..core.web import Page, open_pages
@@ -29,6 +29,7 @@ from .models import (
     CriticReport,
     ExcerptPick,
     FrameDraft,
+    GroundedCriticReport,
     MaterialDraft,
     NotedTheoryDraft,
     PlainTaskDraft,
@@ -40,6 +41,7 @@ from .models import (
     TitledSummaryDraft,
 )
 from .stages import next_step
+from .task_contracts import critic_requirements
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -69,17 +71,20 @@ T = TypeVar("T", bound=BaseModel)
 # of a task measures the work by the hours (prompts/task.md), the other tasks come with theirs, a material's data are
 # as large as the hours of its tasks (prompts/material.md), and the critic checks it (prompts/critic.md). A draft
 # begun before is written as its frozen prompts say.
-CONTENT_VERSION = "0.11"
+# 0.12: new drafts give the task writer an explicit approved contract; legacy requests stay frozen.
+CONTENT_VERSION = "0.14"
+# Reject an oversized dependency set before spending a model call; never silently clip its contents.
+MAX_MATERIAL_CONTEXT_CHARS = 240_000
 PROMPTS = PromptStore(Path(__file__).parent / "prompts")
 PROMPT_NAMES = ("system", "style", "summary", "task", "theory_plan", "theory", "sources", "links", "primary", "excerpt", "frame", "material",
-                "critic", "facts", "facts_select", "revise")
+                "critic", "facts", "facts_select", "revise", "task_check", "task_repair")
 # An excerpt is looked for in the first pages the search names, in this much of each.
 READ_PAGES, READ_CHARS = 6, 20000
 # What a style is, for the writer: the voice, the frame of the README and how each field of a task is written in it.
 # Knowledge, not a task: it stands between the common rules and the prompt of the part being written.
 STYLES = PromptStore(Path(__file__).parent / "styles")
 # The calls that write or judge the learner's text: they read the style the project is told in.
-STYLED = {"summary", "task", "theory_plan", "theory", "frame", "material", "critic", "revise"}
+STYLED = {"summary", "task", "task_repair", "theory_plan", "theory", "frame", "material", "critic", "revise"}
 
 # What the chat may change in each kind of part, with the names the methodologist sees.
 EDITABLE: dict[str, dict[str, str]] = {
@@ -224,6 +229,8 @@ def summary_payload(draft: ContentDraft) -> dict[str, object]:
 
 
 def task_payload(draft: ContentDraft, number: int) -> dict[str, object]:
+    from .task_contracts import task_contract
+
     first = draft.handoff.tasks[0].number
     exemplar = draft.task(first)
     assert draft.summary is not None
@@ -231,6 +238,7 @@ def task_payload(draft: ContentDraft, number: int) -> dict[str, object]:
         "project": project(draft),
         "summary": draft.summary.text(),
         "planned_task": plan(draft, number),
+        **({"task_contract": task_contract(draft, number).model_dump()} if draft.since("0.12") else {}),
         # With their hours since 0.10: a task twice as long is twice the work, and the writer sees the others' measure.
         "other_tasks": [{"number": t.number, "title": t.title, "action": t.action, "deliverable": t.deliverable,
                          **({"hours": t.hours} if draft.since("0.10") else {})}
@@ -269,7 +277,12 @@ def frame_payload(draft: ContentDraft) -> dict[str, object]:
 def material_payload(draft: ContentDraft, path: str) -> dict[str, object]:
     material = draft.material(path)
     assert material is not None
-    return {
+    # Legacy prompts retain the key "start"; the value is now lossless too. Stored content is never rewritten.
+    complete = draft.since("0.13")
+    written = [{"path": m.path, "purpose": m.purpose,
+                **({"content": m.content} if complete else {"start": m.content})}
+               for m in draft.materials if m.path != path and m.content]
+    payload = {
         "project": brief(draft),
         "attached_files": project(draft)["attached_files"],
         "introduction": draft.frame.introduction if draft.frame else "",
@@ -278,11 +291,14 @@ def material_payload(draft: ContentDraft, path: str) -> dict[str, object]:
         # The hours of each, since 0.10: the data are as large as the work they are for.
         "tasks": [{**task_text(draft, n), **({"hours": draft.handoff.task(n).hours} if draft.since("0.10") else {})}
                   for n in material.tasks if draft.task(n)],
-        # Files already written, with their beginning: names, numbers and people must stay the same across files.
-        "written_materials": [{"path": m.path, "purpose": m.purpose, "start": m.content[:1500]}
-                              for m in draft.materials if m.path != path and m.content],
+        "written_materials": written,
         "other_materials": [m.path for m in draft.materials if m.path != path and not m.content],
     }
+    if len(dumps(payload)) > MAX_MATERIAL_CONTEXT_CHARS:
+        raise ModelUnavailable("Полный контекст зависимых материалов превышает лимит. "
+                               "Разделите материалы на независимые случаи или сократите их объём; "
+                               "контекст не обрезан, запрос модели не отправлен.")
+    return payload
 
 
 def parts(draft: ContentDraft, rationale: bool = False) -> list[dict[str, object]]:
@@ -327,9 +343,12 @@ def parts(draft: ContentDraft, rationale: bool = False) -> list[dict[str, object
 
 
 def critic_payload(draft: ContentDraft) -> dict[str, object]:
-    return {"project": project(draft, reviewer=True),
+    payload: dict[str, object] = {"project": project(draft, reviewer=True),
             "planned_tasks": [plan(draft, t.number) for t in draft.handoff.tasks],
             "content": parts(draft, rationale=True)}
+    if draft.since("0.14"):
+        payload["contract_requirements"] = {str(t.number): critic_requirements(draft, t.number) for t in draft.handoff.tasks}
+    return payload
 
 
 def facts_payload(draft: ContentDraft, today: date) -> dict[str, object]:
@@ -437,7 +456,9 @@ class Writer:
         with writing(draft.handoff.generation):
             return await self.client.generate(MaterialDraft, instruction, dumps(payload))
 
-    async def critic(self, draft: ContentDraft) -> tuple[CriticReport, CallMetrics]:
+    async def critic(self, draft: ContentDraft) -> tuple[CriticReport | GroundedCriticReport, CallMetrics]:
+        if draft.since("0.14"):
+            return await self.reviewer.generate(GroundedCriticReport, self.system(draft, "critic"), dumps(critic_payload(draft)))
         return await self.reviewer.generate(CriticReport, self.system(draft, "critic"), dumps(critic_payload(draft)))
 
     async def revise(self, draft: ContentDraft, text: str, focus: str) -> tuple[ContentRevision, CallMetrics]:

@@ -2,11 +2,11 @@
 from collections import Counter
 
 from .assessment import normalized
-from .findings import grouped
+from .findings import grouped, identity_gaps
 from .models import Evaluation
 
 SCORED_THROUGH = 40
-VERSION = "2.0"
+VERSION = "2.2"
 
 
 def presentation(report: Evaluation) -> Evaluation:
@@ -49,6 +49,7 @@ def summary(report: Evaluation, stale: bool = False) -> dict[str, object]:
     return {"policy_version": VERSION, "recommendation": recommendation, "score": None,
             "score_basis": "Универсальный балл качества не откалиброван. Итог определяется по подтверждённым замечаниям и полноте проверки.",
             "findings": [f.model_dump() for f in findings], "finding_count": len(findings), "finding_counts": dict(finding_counts),
+            "cause_identity_gaps": identity_gaps(report, verdicts),
             "review_queue": [v.model_dump() for v in scored if not v.evidence_valid],
             "fulfilled": sum(v.mark == 1 for v in assessed),
             "coverage_percent": round(len(assessed)/(SCORED_THROUGH-counts["not_applicable"])*100,1) if counts["not_applicable"]<SCORED_THROUGH else None,
@@ -56,6 +57,8 @@ def summary(report: Evaluation, stale: bool = False) -> dict[str, object]:
             "reviewed": sum(v.state == "assessed" for v in reviews), "review_counts": dict(Counter(v.state for v in reviews)),
             "review_total": 16, "counts": dict(counts), "assessed": len(assessed),
             "applicable": SCORED_THROUGH - counts["not_applicable"], "unverified": unverified,
-            "blockers": blockers, "problems": sum(v.mark == -1 for v in assessed),
-            "partial": sum(v.mark == 0 for v in assessed), "incomplete": incomplete, "stale": stale,
+            "blockers": blockers, "problems": sum(f.level in {"critical", "defect"} for f in findings),
+            "partial": sum(f.level == "partial" for f in findings),
+            "criterion_problems": sum(v.mark == -1 for v in assessed),
+            "criterion_partial": sum(v.mark == 0 for v in assessed), "incomplete": incomplete, "stale": stale,
             "experimental": report.profile.experimental, "blocks_workflow": False}

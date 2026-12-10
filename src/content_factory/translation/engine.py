@@ -72,6 +72,10 @@ def translate_units(
     if not units:
         return {}
 
+    from content_factory.translation.model_routing import translation_model_client
+
+    llm_client = translation_model_client(llm_client, target_language)
+
     profile = get_translation_language_profile(target_language)
     system_prompt = (
         "Ты переводишь текстовые фрагменты документа. "

@@ -1,4 +1,6 @@
 """Read-only interpretation of criterion records; unknown evidence is never a partial defect."""
+from .context_basis import qualify
+from .inputs import contract, exposure_qualification
 from .models import Evaluation, Verdict
 from .resources import path_issues
 
@@ -19,6 +21,22 @@ def normalized(report: Evaluation) -> list[Verdict]:
             continue
         qualification = ""
         criterion = next((c for c in report.profile.criteria if c.number == number), None)
+        if verdict.state == "assessed" and verdict.mark in {-1, 0}:
+            exposure = exposure_qualification(number, verdict.evidence, verdict.delivery_claims, report.snapshot)
+            if exposure:
+                verdict.state, verdict.mark, verdict.confirmed_blocker = exposure.state, None, False
+                verdict.reason += " " + exposure.reason
+                verdict.suggestion = exposure.question
+            context = qualify(number, verdict.context_basis, report.snapshot)
+            if context:
+                verdict.state, verdict.mark, verdict.confirmed_blocker = context.state, None, False
+                verdict.reason += " " + context.reason
+                verdict.suggestion = context.question
+        inputs = contract(report.snapshot)
+        if number == 35 and verdict.mark == 1 and inputs is not None and (
+                not inputs.distribution.available or any(f.delivery == "unknown" for f in inputs.files.values())):
+            verdict.state, verdict.mark, verdict.confirmed_blocker = "unverified", None, False
+            verdict.reason += " Без полного подтверждения состава выдачи нельзя подтвердить безопасность всего комплекта."
         if verdict.state == "assessed" and verdict.mark is None:
             qualification = "Оценка обязательного критерия отсутствует; результат не подтверждён."
         elif verdict.state == "assessed" and not verdict.evidence_valid:

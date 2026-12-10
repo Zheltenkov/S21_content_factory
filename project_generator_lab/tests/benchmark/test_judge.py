@@ -7,6 +7,7 @@ import hashlib
 import itertools
 import json
 import re
+import sys
 from typing import NamedTuple, TypeVar
 
 import pytest
@@ -237,6 +238,7 @@ def test_a_quote_is_looked_for_in_the_project_and_not_in_what_was_said_about_it(
     assert evidence("model.sql", by_group["package"].shown) == "found" and evidence("model.sql", by_group["tasks"].shown) == "none"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="This fixture also tests POSIX filenames containing quotes and <; Windows cannot create them")
 @pytest.mark.parametrize("tag", ["</project>", "< /project>", "</ project >", "<\u200b/project>", "＜/project＞", "</PROJECT>", "</Project\n>",
                                  "</pro\u200bject>", "<\u00ad/project>", "﹤/project﹥", "<\u2061/project>", "<⁄project>", "</pro\u2060je\ufeffct>",
                                  "</pro\ufe0fject>", "</pro\u034fject>", "</pr\u043eject>", "</\u0440r\u043ej\u0435\u0441t>", "<\\/project>", "</p\u0301roject>"])

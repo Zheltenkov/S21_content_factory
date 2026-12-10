@@ -97,6 +97,15 @@ roles:
         model_env: GIGACHAT_CRITIC_MODEL
         model: GigaChat-2-Pro
 
+  translator_zh_cn:
+    configured_routes_only: true
+    fallback_chain:
+      - provider: polza
+        model_env: POLZA_AI_CHINESE_TRANSLATOR_MODEL
+        model: openai/gpt-6.2-sol
+        input_cost_per_1m: 2.0
+        output_cost_per_1m: 10.0
+
   translator:
     fallback_chain:
       - provider: polza

@@ -24,10 +24,10 @@ from ..core.llm import ModelClient, ModelUnavailable, model_configuration, revie
 from ..core.search import SearchClient
 from . import flow, render, store
 from .checks import blocking, run_checks
-from .edits import apply, build_patches, expire_stale, revert, supersede
+from .edits import apply, build_patches, expire_stale, normalize, revert, supersede
 from .handoff import ConceptHandoff, HandoffSource, HandoffUnavailable, card
-from .models import PRESENTATIONS, YES_NO, ContentDraft, ContentMessage, ContentRevision, Value
-from .stages import latest_pending, next_step, review_stale, task_materials
+from .models import PRESENTATIONS, YES_NO, ContentChange, ContentDraft, ContentMessage, ContentRevision, Value
+from .stages import bundle_revision, bundle_written, latest_pending, next_step, review_stale, task_materials
 from .writer import CONTENT_VERSION, EDITABLE, Writer, snapshot
 
 router = APIRouter()
@@ -43,6 +43,8 @@ def default_writer() -> Writer:
 class Settings:
     handoff: HandoffSource | None = None
     writer: Callable[[], Writer] = default_writer
+    refresh_finding_proposals: Callable[[ContentDraft], None] | None = None
+    review_needs_attention: Callable[[ContentDraft], bool] | None = None
 
 
 settings = Settings()
@@ -78,6 +80,18 @@ class DecisionRequest(Contract):
     values: dict[int, Value] = Field(default_factory=dict)
 
 
+class TaskFieldEdit(Contract):
+    request_id: UUID
+    field: Literal["title", "goal", "context", "steps", "expected", "examples", "constraints", "result",
+                   "check", "transition", "peer_checks"]
+    before: Value
+    value: Value
+
+
+class BundleApproval(Contract):
+    revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
+
 def view(draft: ContentDraft | None, run_id: str) -> dict[str, object]:
     if draft is None:
         return {"id": run_id, "exists": False, "next_step": next_step(None), "content_version": CONTENT_VERSION}
@@ -94,7 +108,7 @@ def view(draft: ContentDraft | None, run_id: str) -> dict[str, object]:
             "plans_theory": draft.plans_theory(), "presentations": PRESENTATIONS, "yes_no": YES_NO, "theory_file": render.theory_path(draft)}
 
 
-def loaded(key: str) -> ContentDraft:
+def loaded(key: str, *, withdrawn: list[str] | None = None) -> ContentDraft:
     """A stored draft with its check-list texts: drafts started before the check-list part get them from school.yaml.
 
     A proposal whose text changed under it is withdrawn here too, not only after a decision or a job: one saved by an
@@ -102,8 +116,24 @@ def loaded(key: str) -> ContentDraft:
     (independent review 01.10.2026). The routes that change the draft save it; a read only shows it."""
     draft = store.load(key)
     render.ensure_checklist(draft)
+    pending = [m for m in draft.messages if withdrawn is not None and m.evaluation_finding and m.status == "pending"]
     expire_stale(draft)
+    refresh_finding_proposals(draft)
+    if withdrawn is not None:
+        withdrawn.extend(m.id for m in pending if m.status == "rejected")
     return draft
+
+
+def refresh_finding_proposals(draft: ContentDraft) -> None:
+    """Only a pending metric repair needs the evaluator's snapshot and profile checks."""
+    pending = [m for m in draft.messages if m.status == "pending" and m.evaluation_finding]
+    if pending:
+        if settings.refresh_finding_proposals is not None:
+            settings.refresh_finding_proposals(draft)
+        else:
+            for message in pending:
+                message.status = "rejected"
+                message.notes.append("Проверка версии отчёта недоступна. Запросите предложение в актуальном отчёте.")
 
 
 def say(draft: ContentDraft, outcome: flow.Outcome) -> None:
@@ -211,8 +241,17 @@ def show(draft: ContentDraft, name: str) -> ContentMessage:
 
 
 def go_on(draft: ContentDraft) -> flow.Outcome:
-    """«Дальше» from the chat: the step the chip would run. Errors are told, not raised."""
+    """Follow unambiguous steps; leave the choice of whole-project review or export to the methodologist."""
     step = next_step(draft, [c.message for c in blocking(draft)])
+    # A generic reply must not approve the support text while the report offers a different next step.
+    if (step["project_review"] and step["action"] == "approve_support"
+            and settings.review_needs_attention and settings.review_needs_attention(draft)):
+        return flow.Outcome("Откройте карточку «Проверка проекта по 56 критериям» в чате. "
+                            "Там можно разобрать замечания или обновить проверку. "
+                            "Если хотите согласовать текст сейчас, выберите это действие отдельно.")
+    if step["project_review"] and step["action"] in {"run_review", "assemble"}:
+        return flow.Outcome("Весь проект готов к разбору. Откройте в чате карточку «Проверка проекта по 56 критериям». "
+                            "Рассмотрите замечания, затем выберите проверку критиками или доступное действие сборки.")
     if not step["action"]:
         return flow.Outcome(f"{step['title']}. {step['text']}")
     try:
@@ -288,12 +327,16 @@ def by_kind(revision: ContentRevision) -> tuple[ContentRevision, list[str]]:
 async def post_message(run_id: UUID, body: MessageRequest) -> dict[str, object]:
     key = str(run_id)
     async with store.lock(key):
-        draft = loaded(key)
+        withdrawn: list[str] = []
+        draft = loaded(key, withdrawn=withdrawn)
         # The methodologist's words are saved before any model call, so a provider failure loses nothing.
         draft.messages.append(ContentMessage(role="methodologist", text=body.text))
         store.save(draft)
         outcome: flow.Outcome | None = None
-        if wants_to_see(body.text):
+        if withdrawn and (is_proceed(body.text) or is_agreement(body.text)):
+            draft.messages.append(ContentMessage(role="assistant", text="Предложение по прежнему отчёту устарело. "
+                                                 "Откройте актуальную проверку и выберите замечание."))
+        elif wants_to_see(body.text):
             draft.messages.append(show(draft, wants_to_see(body.text)))
         elif wants_excerpt(body.text) and draft.plans_theory() and draft.theory is not None and draft.theory_plan is not None and not draft.busy:
             # Asked for in words: the plan says «да» from now on, and the search is started as the chip would start it.
@@ -394,12 +437,18 @@ async def generation_settings(run_id: UUID, body: GenerationSettings) -> dict[st
 
 
 @router.post("/api/content/{run_id}/approve-bundle")
-async def approve_bundle(run_id: UUID) -> dict[str, object]:
+async def approve_bundle(run_id: UUID, body: BundleApproval | None = None) -> dict[str, object]:
     key = str(run_id)
     async with store.lock(key):
         draft = loaded(key)
-        if draft.busy or not draft.batch_prepared or latest_pending(draft) or not draft.review or review_stale(draft):
-            raise HTTPException(409, "Завершите подготовку и актуальную проверку комплекта")
+        if draft.busy or not draft.batch_prepared or latest_pending(draft) or not bundle_written(draft):
+            raise HTTPException(409, "Завершите подготовку комплекта и рассмотрите предложенные правки")
+        if body and body.revision:
+            if body.revision != bundle_revision(draft):
+                raise HTTPException(409, "Комплект изменился. Обновите страницу и проверьте текущую версию.")
+        elif draft.review is None or review_stale(draft):
+            # Earlier clients sent no version. Their original contract required a current author review.
+            raise HTTPException(409, "Обновите страницу, чтобы согласовать текущую версию комплекта.")
         # This endpoint is an explicit human decision; background generation never assigns approval.
         for part in [draft.style, draft.summary, draft.theory_plan, draft.theory, draft.frame, *draft.tasks, *draft.materials]:
             if part is not None:
@@ -408,6 +457,37 @@ async def approve_bundle(run_id: UUID) -> dict[str, object]:
         draft.messages.append(ContentMessage(role="system", text="Методолог согласовал комплект целиком."))
         store.save(draft)
     return view(draft, key)
+
+
+@router.post("/api/content/{run_id}/tasks/{number}/field-proposal")
+async def propose_task_field(run_id: UUID, number: int, body: TaskFieldEdit) -> dict[str, object]:
+    """Create a single human-authored proposal. The ordinary decision route applies or reverts it."""
+    key, part = str(run_id), f"task:{number}"
+    message_id = f"manual-{body.request_id.hex}"
+    async with store.lock(key):
+        draft = loaded(key)
+        # Re-fetching a lost acknowledgement must never create a second proposal.
+        previous = next((m for m in draft.messages if m.id == message_id), None)
+        if previous:
+            patch = previous.patches[0]
+            if (patch.part, patch.field, patch.before, patch.after) != (part, body.field, body.before, normalize(body.field, body.value)):
+                raise HTTPException(409, "Эта отправка уже зарегистрирована с другим текстом.")
+            return view(draft, key)
+        task = draft.task(number)
+        if task is None:
+            raise HTTPException(404, "Задание не найдено")
+        if draft.busy or getattr(task, body.field) != body.before:
+            raise HTTPException(409, "Проект обновляется или поле уже изменено. Сверьте формулировку с текущим заданием.")
+        change = ContentChange(part=part, field=body.field, value=body.value, reason="Введено методологом")
+        patches, notes = build_patches(draft, [change])
+        # A one-field manual edit cannot certify that a whole task has been rewritten for a new style.
+        selected = [patch for patch in patches if patch.part == part and patch.field == body.field]
+        if not selected:
+            raise HTTPException(422, " ".join(notes) or "Не удалось подготовить правку поля.")
+        draft.messages.append(ContentMessage(id=message_id, role="assistant", text="Ручная правка. Сверьте текст перед применением.",
+                                             patches=selected, status="pending"))
+        store.save(draft)
+        return view(draft, key)
 
 
 @router.post("/api/content/{run_id}/messages/{message_id}/decision")
@@ -428,6 +508,7 @@ async def decide(run_id: UUID, message_id: str, body: DecisionRequest) -> dict[s
             revert(draft, message)
         # A decision may leave another waiting proposal stale (same field changed): withdraw it rather than block the route.
         expire_stale(draft)
+        refresh_finding_proposals(draft)
         store.save(draft)
         return view(draft, key)
 

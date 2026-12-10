@@ -26,3 +26,18 @@ main { max-width:1248px; padding:36px 24px 50px; margin:auto; } h1 { font-size:3
 .finding h3 { margin-top: 0; }
 .finding-links { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .finding blockquote { white-space: pre-wrap; margin-left: 0; }
+.engagement-panel { margin-top:24px; padding:24px; border:1px solid #bedbce; border-radius:14px; background:#f1f8f3; }
+.engagement-panel .section-head { margin-top:0; }
+.engagement-panel .actions { flex-wrap:wrap; margin:18px 0 12px; }
+.engagement-panel .check { margin-bottom:10px; }
+.engagement-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin-top:18px; }
+.engagement-card { min-width:0; padding:20px; border:1px solid var(--line); border-radius:10px; background:white; overflow-wrap:anywhere; }
+.engagement-card .badge { white-space:normal; margin-bottom:12px; }
+.engagement-card p { white-space:pre-wrap; }
+.engagement-card h4 { margin:16px 0 7px; font-size:13px; }
+.engagement-card details { margin-top:8px; font-size:12px; }
+.engagement-card label { margin-top:12px; }
+.engagement-card label input:not([type=checkbox]) { min-width:0; width:100%; padding:9px; color:var(--ink); border:1px solid #cbd2cb; border-radius:7px; }
+.engagement-card textarea { min-height:90px; }
+.engagement-exports { display:flex; gap:18px; margin:12px 0; font-size:13px; }
+@media(max-width:760px) { .engagement-panel { padding:18px; } .engagement-grid { grid-template-columns:1fr; } .engagement-card { padding:16px; } }

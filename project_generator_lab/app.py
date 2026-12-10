@@ -31,7 +31,11 @@ from .content.writer import CONTENT_VERSION  # noqa: E402
 from .core import usage  # noqa: E402
 from .core.access import current_owner  # noqa: E402
 from .core.llm import model_configuration, reviewer_model  # noqa: E402
+from .engagement import api as engagement  # noqa: E402
+from .engagement import repairs as engagement_repairs  # noqa: E402
+from .engagement import store as engagement_store  # noqa: E402
 from .evaluation import api as evaluation  # noqa: E402
+from .evaluation import proposals as evaluation_proposals  # noqa: E402
 from .evaluation import store as evaluation_store  # noqa: E402
 
 
@@ -40,8 +44,10 @@ async def lifespan(application: FastAPI):
     runs.recover_interrupted()
     content.recover()
     evaluation_store.recover()
+    engagement_store.recover()
     usage.ready()
     yield
+    await engagement.stop_all()
     await evaluation.stop_all()
     await content.stop_all()
     await runs.stop_all()
@@ -161,7 +167,12 @@ app.include_router(freshness_router)
 content.configure(handoff=bridge.handoff)
 app.include_router(content.router)
 evaluation.context_provider = bridge.evaluation_context
+content.settings.refresh_finding_proposals = evaluation_proposals.refresh_pending
+content.settings.review_needs_attention = evaluation.review_needs_attention
 app.include_router(evaluation.router)
+app.include_router(evaluation_proposals.router)
+app.include_router(engagement.router)
+app.include_router(engagement_repairs.router)
 # What a project cost, for its owner and the developer: read from the account the adapters of the models keep.
 app.include_router(project_usage.router)
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")

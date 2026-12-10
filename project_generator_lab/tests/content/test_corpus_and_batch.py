@@ -48,7 +48,7 @@ def test_a_failed_large_corpus_resumes_completed_batches_without_padding(tmp_pat
     assert "содержательная проверка" in ready.note
 
 
-def test_batch_writes_missing_parts_and_reviews_without_approving_them(tmp_path, monkeypatch):
+def test_batch_writes_missing_parts_then_waits_for_explicit_approval_and_author_review(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "CONTENT_DIR", tmp_path)
     draft = new_draft()
     store.save(draft)
@@ -57,7 +57,9 @@ def test_batch_writes_missing_parts_and_reviews_without_approving_them(tmp_path,
     writer = Writer(model, reviewer=reviewer, search=FakeSearch(), opener=open_pages, reader=read_pages)
     asyncio.run(flow.prepare_bundle(draft.id, writer))
     ready = store.load(draft.id)
-    assert ready.batch_prepared and ready.review and ready.summary and ready.theory and ready.frame
+    assert ready.batch_prepared and ready.review is None and ready.summary and ready.theory and ready.frame
+    assert not any(m.part == "review" for m in ready.messages)
+    assert not {"CriticReport", "GroundedCriticReport"}.intersection(call[0] for call in reviewer.calls)
     assert len(ready.tasks) == len(ready.handoff.tasks)
     assert all(t.status == "draft" for t in ready.tasks)
     assert all(m.status == "draft" for m in ready.materials)
@@ -67,9 +69,15 @@ def test_batch_writes_missing_parts_and_reviews_without_approving_them(tmp_path,
     assert store.load(draft.id).digest() == before
     assert (len(model.calls), len(reviewer.calls)) == calls_before
     with TestClient(app_module.app) as client:
-        result = client.post(f"/api/content/{draft.id}/approve-bundle")
+        endpoint = f"/api/content/{draft.id}"
+        revision = client.get(endpoint).json()["next_step"]["bundle_revision"]
+        assert client.post(f"{endpoint}/approve-bundle", json={"revision": "a" * 64}).status_code == 409
+        assert client.post(f"{endpoint}/approve-bundle").status_code == 409
+        result = client.post(f"{endpoint}/approve-bundle", json={"revision": revision})
         assert result.status_code == 200
         assert all(t["status"] == "approved" for t in result.json()["tasks"])
+        assert result.json()["next_step"]["action"] == "run_review" and result.json()["review"] is None
+        assert client.post(f"{endpoint}/approve-bundle", json={"revision": revision}).status_code == 409
 
 
 def test_settings_can_be_reset_after_a_provider_rejects_custom_sampling(tmp_path, monkeypatch):

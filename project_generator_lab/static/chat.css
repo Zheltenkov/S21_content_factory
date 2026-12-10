@@ -376,3 +376,7 @@ button.card-head[aria-expanded="true"] svg { transform: rotate(180deg); }
 .generation-panel label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: center; margin: 10px 0; }
 .generation-panel input, .generation-panel select { min-width: 0; width: 100%; }
 @media (max-width: 600px) { .generation-panel label { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
+.task-field-dialog { width: min(640px, calc(100% - 32px)); box-sizing: border-box; border: 1px solid #d8ded9; border-radius: 14px; padding: 24px; color: inherit; }
+.task-field-dialog::backdrop { background: rgba(20, 28, 24, .4); }
+.task-field-dialog h3 { margin: 0 0 14px; }
+.task-field-dialog textarea { box-sizing: border-box; width: 100%; }

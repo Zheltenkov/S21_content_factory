@@ -12,9 +12,19 @@ from project_generator_lab.content import store as content_store
 from project_generator_lab.content.writer import Writer
 from project_generator_lab.core.llm import CallMetrics, ModelUnavailable
 from project_generator_lab.evaluation import api, engine, registry, store
-from project_generator_lab.evaluation.models import Context, EvaluationBatch, Evidence, ModelVerdict, OutcomeMapping
+from project_generator_lab.evaluation.inputs import Fact, contract
+from project_generator_lab.evaluation.models import (
+    Context,
+    CriticalDecision,
+    Evaluation,
+    EvaluationBatch,
+    Evidence,
+    ModelVerdict,
+    OutcomeMapping,
+    Unit,
+)
 from project_generator_lab.evaluation.policy import summary
-from project_generator_lab.evaluation.snapshot import build
+from project_generator_lab.evaluation.snapshot import build, hashed
 from project_generator_lab.tests.content.fixtures import FakeModel, FakeSearch, open_pages, read_pages
 from project_generator_lab.tests.content.test_corpus_and_batch import new_draft
 
@@ -32,6 +42,27 @@ def draft(tmp_path, monkeypatch):
 
 def report_for(draft):
     return engine.initial(draft, build(draft, Context(curriculum_available=True, full_sources=True)), "test-reviewer", True)
+
+
+def confirm_distribution(report: Evaluation) -> Evaluation:
+    """A completed-base policy fixture explicitly knows every recipient; production defaults stay unknown."""
+    snapshot = report.snapshot
+    inputs = contract(snapshot)
+    assert inputs is not None
+    declaration = Unit(id="input:test_distribution", title="Подтверждённая тестовая выдача", kind="inputs",
+        text="В этом тесте полностью подтверждены получатели: README, учебные материалы и заготовки "
+             "выданы участнику; чек-лист доступен только проверяющему и участнику не выдаётся.")
+    snapshot.units.append(declaration)
+    inputs.distribution = Fact(state="confirmed", value=declaration.text, sources=[declaration.id])
+    for role in inputs.files.values():
+        role.delivery = "not_issued" if role.purpose == "reviewer" else "issued"
+        role.basis, role.sources = "declaration", [declaration.id]
+    next(u for u in snapshot.units if u.id == "input:contract").text = inputs.model_dump_json()
+    # Keep the synthetic frozen input and its dependency keys internally consistent for export/history tests.
+    snapshot.digest = hashed(snapshot.model_dump_json(exclude={"digest"}))
+    for verdict in report.verdicts:
+        verdict.dependency = engine.dependency(verdict.criterion, snapshot)
+    return report
 
 
 class Evaluator:
@@ -77,7 +108,8 @@ def test_code_only_is_incomplete_and_never_implies_success(draft):
 
 
 def test_expert_41_cannot_override_a_high_main_score_and_na_has_no_denominator(draft):
-    report = report_for(draft)
+    # This test isolates the 1–40 denominator and expert independence, not unknown publication rights.
+    report = confirm_distribution(report_for(draft))
     for v in report.verdicts:
         v.state, v.mark = "assessed", 1
     report.state = "complete"
@@ -117,7 +149,9 @@ def test_practical_claims_are_not_confirmed_by_prose_and_20_is_conditional(draft
     assert report.verdicts[6].mark == report.verdicts[28].mark == 0
     for conditional in [False, True]:
         engine.accept(report, EvaluationBatch(results=[ModelVerdict(criterion=20, state="assessed", mark=-1, reason="Есть ошибка.",
-            evidence=[witness], checked_answer_error=conditional)]), [20])
+            evidence=[witness], checked_answer_error=conditional)]), [20], critical=[CriticalDecision(
+                criterion=20, disposition="confirmed", reason="Ошибка в проверяемом ответе подтверждена отдельно.",
+                requirement=Evidence(unit="handoff", quote=report.snapshot.outcomes[0]), evidence=[witness])])
         assert report.verdicts[19].confirmed_blocker is conditional
 
 
