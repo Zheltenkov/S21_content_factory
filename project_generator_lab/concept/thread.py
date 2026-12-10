@@ -158,6 +158,10 @@ class DecisionRequest(Contract):
 class FieldEdit(Contract):
     field: EditableField
     value: Value
+    # Optional for old clients; current card editors bind a save to the run and the exact displayed field.
+    before: Value = None
+    run_id: UUID | None = None
+    request_id: UUID | None = None
 
 
 Action = Literal["apply_and_continue", "new_version", "confirm_inputs", "keep_hours", "approve", "resume"]

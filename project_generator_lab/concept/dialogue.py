@@ -293,6 +293,22 @@ async def edit_field(thread_id: UUID, body: FieldEdit) -> dict[str, object]:
     """A direct edit goes through the same patch log, so the history shows who changed what."""
     async with lock(str(thread_id)):
         thread = load_thread(thread_id)
+        if body.run_id is not None and str(body.run_id) != thread.runs[-1]:
+            raise HTTPException(409, "Открыта новая версия проекта. Черновик сохранён: сверьте поле с текущей версией.")
+        message_id = body.request_id.hex if body.request_id else None
+        previous = next((m for m in thread.messages if m.id == message_id), None) if message_id else None
+        if previous:
+            if (len(previous.patches) == 1 and previous.patches[0].field == body.field
+                    and previous.patches[0].origin == "manual" and previous.patches[0].after == body.value):
+                return view(thread)
+            raise HTTPException(409, "Этот запрос уже использован для другой правки.")
+        guarded = "before" in body.model_fields_set
+        current = thread.draft.model_dump()
+        if guarded and body.before != current[body.field]:
+            raise HTTPException(409, "Поле уже изменилось. Ваш текст сохранён: сверьте его с текущим значением.")
+        if guarded and any(m.status == "pending" and any(p.field == body.field for p in m.patches)
+                           and any(p.field != body.field for p in m.patches) for m in thread.messages):
+            raise HTTPException(409, "Есть предложение сразу по нескольким полям. Сначала примените или отклоните его, затем сохраните вашу правку.")
         change = ProposedChange(field=body.field, value=body.value, reason="Изменено методологом вручную", origin="request")
         patches, notes = build_patches(thread.draft, [change], origin_override="manual")
         if notes and not patches:
@@ -303,9 +319,12 @@ async def edit_field(thread_id: UUID, body: FieldEdit) -> dict[str, object]:
             # A proposal still waiting on this field is now stale: it would sit there and make «Применить и продолжить»
             # fail every time. The methodologist's own edit replaces it.
             replaced = supersede(thread.messages, {body.field})
-            thread.messages.append(Message(role="system", text=f"Изменено вручную: «{FIELDS[body.field]}»",
-                                           run_id=thread.runs[-1], patches=patches, status="applied",
-                                           notes=[f"Ожидавшее предложение ({replaced}) заменено ручной правкой."] if replaced else []))
+            message = Message(role="system", text=f"Изменено вручную: «{FIELDS[body.field]}»",
+                              run_id=thread.runs[-1], patches=patches, status="applied",
+                              notes=[f"Ожидавшее предложение ({replaced}) заменено ручной правкой."] if replaced else [])
+            if message_id:
+                message.id = message_id
+            thread.messages.append(message)
             save_thread(thread)
         return view(thread)
 

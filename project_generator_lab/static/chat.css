@@ -384,6 +384,14 @@ button.card-head[aria-expanded="true"] svg { transform: rotate(180deg); }
 /* Compact decisions preserve the full learning outcomes and use the existing visual vocabulary. */
 .decision-summary { display: grid; gap: 12px; margin: 8px 0 20px; }
 .decision-summary h3, .preview-state h3 { margin: 0; font-size: 17px; }
+.decision-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px; }
+.decision-fields > .brief-field:first-child { grid-column: 1 / -1; }
+.decision-summary .brief-field { min-width: 0; padding: 12px 0; }
+.decision-summary .brief-field-head { flex-wrap: wrap; }
+.brief-field form input, .brief-field form select, .brief-field form textarea { box-sizing: border-box; width: 100%; }
+.brief-field form .row { flex-wrap: wrap; }
+.brief-change-note { padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+@media (max-width: 720px) { .decision-fields { grid-template-columns: minmax(0, 1fr); } }
 .decision-outcomes { margin: 0; padding-left: 22px; display: grid; gap: 8px; }
 .saved-decisions { padding-top: 12px; border-top: 1px solid var(--line); }
 .saved-decisions summary { cursor: pointer; font-weight: 600; }

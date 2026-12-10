@@ -755,10 +755,16 @@ function decisionSummary(run) {
     .map((answer) => [answer.question, answer.state]));
   const unknown = [...received.values()].filter((state) => state === 'unknown').length;
   const waiting = unansweredQuestions(run).length;
+  const editable = run.id === latest().id && Boolean(S.thread.fields);
+  const mainFields = ['outcomes', 'audience', 'start_level', 'start_skills', 'hours', 'tools', 'constraints'];
   return h('div', {class: 'decision-summary'},
     h('h3', {text: 'Решения перед подготовкой проекта'}),
-    h('strong', {text: 'Образовательные результаты — проверьте формулировки'}),
-    h('ol', {class: 'decision-outcomes'}, outcomesOf(run.request.brief.outcomes).map((text) => h('li', {text}))),
+    editable ? h('p', {class: 'hint', text: 'Проверьте данные. Карандаш рядом с полем — изменить прямо здесь. Сохранённые правки учтём при следующей подготовке.'}) : null,
+    editable ? h('div', {class: 'decision-fields'}, mainFields.filter((key) => key in S.thread.fields).map((key) => fieldNode(key, 'card')))
+      : h('ol', {class: 'decision-outcomes'}, outcomesOf(run.request.brief.outcomes).map((text) => h('li', {text}))),
+    editable ? h('details', {}, h('summary', {text: 'Остальные входные данные'}),
+      Object.keys(S.thread.fields).filter((key) => !mainFields.includes(key)).map((key) => fieldNode(key, 'card'))) : null,
+    briefChangeNotice(run),
     h('p', {class: 'hint', text: `${waiting} ${plural(waiting, 'вопрос', 'вопроса', 'вопросов')} без ответа · ${consequential.length} предложений и условий в исходном разборе${unknown ? ` · неизвестных уточнений: ${unknown}` : ''}`}),
     consequential.slice(0, 3).map((claim) => h('div', {class: 'claim'}, kindTag(claim.kind), h('span', {text: expandOutcomes(run, claim.text)}))),
     consequential.length > 3 ? h('p', {class: 'hint', text: `Ещё ${consequential.length - 3} — в полном разборе ниже.`}) : null,
@@ -901,6 +907,7 @@ function conceptMessage(run, v) {
     : h('div', {class: 'status-line ok'}, icon('check'), `Цели блока этого проекта (${mineGoals.length}) закрыты заданиями`)) : null;
   const shares = taskShares(run);
   return assistant(`замысел · версия ${v}`,
+    briefChangeNotice(run),
     h('p', {class: 'prose', text: expandOutcomes(run, c.student_result)}),
     h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('span', {class: 'title', text: `Замысел · ${main.length} ${plural(main.length, 'задание', 'задания', 'заданий')} · ${num(hours)} ч`}),
       h('a', {href: `api/runs/${run.id}/export/md`, text: 'Скачать текст'})), c.tasks.map((task, i) => taskRow(run, task, i + 1, shares[i])), coverage, goalLine),
@@ -1038,11 +1045,6 @@ function nextStepMessage(run, step) {
   } else if (step.action) chips.push(chip(step.button, () => advance(step.action, step.button), 'primary'));
   // The other path at the inputs stage: tell what to change; the assistant turns it into edits of the brief.
   if (step.edit_hint) chips.push(chip('Изменить или дополнить требования', () => askForEdits(step.edit_hint)));
-  if (run.status === 'input_review' && !S.thread.draft_changes.length) {
-    const {applied} = answers(run);
-    questionsOf(run).filter((q) => q.stage === 'входы' && !applied.has(q.number)).slice(0, 3)
-      .forEach((q) => chips.push(chip(`Ответить на вопрос ${q.number}`, () => replyTo(q.number))));
-  }
   if (run.concept && run.status === 'review') chips.push(chip('Изменить задание…', () => prefill('Задание ')));
   if (run.concept && ['review', 'approved'].includes(run.status)) {
     const label = run.freshness ? 'Проверить актуальность ещё раз' : 'Проверить актуальность в интернете';
@@ -1306,6 +1308,11 @@ function waiting(label, note) { S.sending = true; S.pendingText = label; S.pendi
 function done() { S.sending = false; S.pendingText = ''; S.pendingNote = ''; }
 function canAdvanceQuestions(run) {
   if (!run || !['input_review', 'review'].includes(run.status)) return true;
+  const unsaved = Object.keys(S.thread.fields || {}).some((key) => {
+    const draft = store.get(briefDraftKey(S.thread.id, run.id, key), null);
+    return draft && JSON.stringify(parseValue(key, draft.raw)) !== JSON.stringify(S.thread.draft[key]);
+  });
+  if (unsaved) { notifyConv('В карточках есть несохранённая правка. Сохраните её или удалите черновик перед переходом.'); return false; }
   const box = $('#composerText'), text = (box.value || '').trim();
   const written = text && !/^Вопрос\s+\d+:\s*$/i.test(text);
   const selected = unansweredQuestions(run).some((q) => {
@@ -1377,39 +1384,80 @@ async function refreshBudget() {
   try { S.budget = await post('api/workload', workloadQuery(S.thread.draft)); } catch { S.budget = null; }
   renderPanel();
 }
-function fieldNode(key) {
+// The working brief is authoritative; model interpretations and old runs remain immutable snapshots.
+function briefChangeNotice(run) {
+  return run.id === latest().id && S.thread.draft_changes?.length
+    ? h('p', {class: 'hint brief-change-note', text: 'Правки сохранены. Текущий разбор и готовый замысел пока основаны на прежних данных. Обновите версию кнопкой внизу — модель получит новые значения.'}) : null;
+}
+const briefDraftKey = (thread, run, field) => `brief-edit:${thread}:${run}:${field}`;
+function briefFieldForm(key, context) {
+  const threadId = S.thread.id, runId = latest().id, label = S.thread.fields[key];
+  const storageKey = briefDraftKey(threadId, runId, key), value = S.thread.draft[key];
+  let draft = store.get(storageKey, null) || {before: value, raw: String(value ?? ''), request_id: crypto.randomUUID()};
+  const input = editorFor(key, value, `brief-${context}-${key}`);
+  input.value = draft.raw;
+  const error = h('p', {class: 'hint', role: 'status'}), persistence = h('small', {class: 'hint'});
+  const sameProject = () => S.thread?.id === threadId && latest()?.id === runId;
+  let saving = false;
+  const persist = () => {
+    store.set(storageKey, draft);
+    persistence.textContent = store.get(storageKey, null)?.raw === draft.raw ? 'Черновик сохранён в этом браузере.' : 'Браузер не сохранил черновик. Не закрывайте страницу до сохранения.';
+  };
+  const changed = () => { draft = {...draft, raw: input.value, request_id: crypto.randomUUID()}; persist(); };
+  input.addEventListener('input', changed); input.addEventListener('change', changed);
+  const close = h('button', {type: 'button', class: 'button small', text: 'Закрыть', onClick: () => { if (saving) return; persist(); S.fieldEdit = null; render(); }});
+  const discard = h('button', {type: 'button', class: 'button small', text: 'Удалить черновик', onClick: () => { if (saving) return; store.set(storageKey, null); S.fieldEdit = null; render(); }});
+  const save = h('button', {type: 'submit', class: 'button primary small', text: 'Сохранить'});
+  const reconcile = h('button', {type: 'button', class: 'button small', hidden: JSON.stringify(draft.before) === JSON.stringify(value), text: 'Сверить с текущим значением', onClick: async () => {
+    if (saving) return;
+    try {
+      const fresh = await api(`api/threads/${threadId}`);
+      if (!sameProject() || fresh.runs.at(-1) !== runId) { error.textContent = 'Открыта другая версия. Черновик сохранён.'; return; }
+      S.thread = fresh;
+      draft = {...draft, before: fresh.draft[key], request_id: crypto.randomUUID()}; persist();
+      current.textContent = `Текущее значение: ${fmt(key, draft.before) || 'не указано'}`;
+      error.textContent = 'Сверьте своё значение с текущим. «Сохранить» применит вашу правку.';
+    } catch (e) { error.textContent = e.message; }
+  }});
+  const current = h('p', {class: 'hint', text: `Текущее значение: ${fmt(key, value) || 'не указано'}`});
+  if (JSON.stringify(draft.before) !== JSON.stringify(value)) error.textContent = 'Поле изменилось с момента начала правки. Сначала сверьте его с текущим значением.';
+  const form = h('form', {'aria-label': `Редактирование: ${label}`}, h('label', {for: input.id || `brief-${context}-${key}`, text: label}), input,
+    current, persistence, error, h('div', {class: 'row'}, close, discard, save), reconcile);
+  persist();
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault(); if (saving || S.sending) return;
+    saving = true; save.disabled = close.disabled = discard.disabled = reconcile.disabled = input.disabled = true; error.textContent = 'Сохраняю…';
+    try {
+      const saved = await post(`api/threads/${threadId}/fields`, {field: key, value: parseValue(key, draft.raw), before: draft.before, run_id: runId, request_id: draft.request_id});
+      store.set(storageKey, null);
+      if (sameProject()) { S.thread = saved; S.fieldEdit = null; render(); refreshBudget(); }
+    } catch (e) {
+      // Another tab may have saved and cleared the shared storage entry while this request was in flight.
+      persist(); reconcile.hidden = false; error.textContent = `${e.message} Ваш текст остался в черновике.`;
+    }
+    finally { saving = false; save.disabled = close.disabled = discard.disabled = reconcile.disabled = input.disabled = false; }
+  });
+  return form;
+}
+function fieldNode(key, context = 'panel') {
   const t = S.thread, value = t.draft[key], label = t.fields[key];
-  const pending = t.pending_fields.includes(key), changed = t.draft_changes.includes(key);
-  const editing = S.fieldEdit === key;
-  let content;
-  if (editing) {
-    const editor = h('form', {}, editorFor(key, value, `field-${key}`),
-      h('div', {class: 'row'}, h('button', {type: 'button', class: 'button small', text: 'Отмена', onClick: () => { S.fieldEdit = null; renderPanel(); }}),
-        h('button', {type: 'submit', class: 'button primary small', text: 'Сохранить'})));
-    editor.addEventListener('submit', (e) => { e.preventDefault(); saveField(key); });
-    content = editor;
-  } else if (isEmpty(value)) {
-    content = h('div', {class: 'empty', text: key === 'start_level' ? 'не указан — ИИ спросит' : 'не указано'});
-  } else {
-    content = h('div', {class: 'value', text: key === 'outcomes' ? outcomesOf(value).map((o, i) => `${i + 1}. ${o}`).join('\n') : fmt(key, value)});
-  }
+  const pending = (t.pending_fields || []).includes(key), changed = (t.draft_changes || []).includes(key);
+  const editing = S.fieldEdit === `${context}:${key}`;
+  const draft = store.get(briefDraftKey(t.id, latest().id, key), null);
+  const content = editing ? briefFieldForm(key, context) : h('div', {class: isEmpty(value) ? 'empty' : 'value',
+    text: isEmpty(value) ? 'не указано' : key === 'outcomes' ? outcomesOf(value).map((o, i) => `${i + 1}. ${o}`).join('\n') : fmt(key, value)});
   return h('div', {class: `brief-field${pending ? ' pending' : changed ? ' changed' : ''}`},
     h('div', {class: 'brief-field-head'}, h('span', {class: 'label', text: label}),
       pending ? h('span', {class: 'tag warn', text: 'ожидает правки'}) : changed ? h('span', {class: 'tag ok', text: 'изменено в черновике'}) : null,
       h('span', {class: 'grow'}),
-      editing ? null : h('button', {type: 'button', class: 'icon-button edit', 'aria-label': `Изменить: ${label}`, onClick: () => { S.fieldEdit = key; renderPanel(); const el = document.getElementById(`field-${key}`); if (el) el.focus(); }}, icon('pencil'))),
+      editing ? null : h('button', {type: 'button', class: 'icon-button edit', 'aria-label': `Изменить: ${label}${context === 'card' ? ' в карточке' : ''}`, onClick: () => {
+        S.fieldEdit = `${context}:${key}`; render(); document.getElementById(`brief-${context}-${key}`)?.focus();
+      }}, icon('pencil'))),
+    !editing && draft ? h('small', {class: 'hint', text: 'Есть сохранённый черновик правки'}) : null,
     content);
 }
 function staticField(label, text, empty) {
   return h('div', {class: 'brief-field'}, h('div', {class: 'brief-field-head'}, h('span', {class: 'label', text: label})), h('div', {class: empty ? 'empty' : 'value', text}));
-}
-async function saveField(key) {
-  const el = document.getElementById(`field-${key}`);
-  if (!el) return;
-  await act(async () => {
-    S.thread = await post(`api/threads/${S.thread.id}/fields`, {field: key, value: parseValue(key, el.value)});
-    S.fieldEdit = null; render(); refreshBudget();
-  });
 }
 function fieldsTab(run) {
   const nodes = [];

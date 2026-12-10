@@ -21,6 +21,71 @@ from project_generator_lab.tests.concept.workflow_fixtures import grounded_revie
 CHAT_TEXT = "Кейс готовит генератор, сдают таблицу договорённостей"
 
 
+def test_guarded_field_save_is_idempotent_and_does_not_call_model(api, monkeypatch):
+    from uuid import uuid4
+
+    thread, model = start_thread(api, monkeypatch, lambda r: DialogueClient(r))
+    before = thread["draft"].copy()
+    payload = {"field": "tools", "value": "SQLite", "before": before["tools"],
+               "run_id": thread["runs"][-1], "request_id": str(uuid4())}
+    calls = len(model.calls)
+    url = f"/api/threads/{thread['id']}/fields"
+    first = api.post(url, json=payload)
+    retry = api.post(url, json=payload)
+    assert first.status_code == retry.status_code == 200
+    result = retry.json()
+    assert result["draft"] == {**before, "tools": "SQLite"}
+    assert len(result["messages"]) == len(first.json()["messages"])
+    assert result["messages"][-1]["patches"][0]["origin"] == "manual"
+    assert len(model.calls) == calls
+    # A retry of a lost acknowledgement must not overwrite a newer edit.
+    api.post(url, json={"field": "tools", "value": "Excel"})
+    assert api.post(url, json=payload).json()["draft"]["tools"] == "Excel"
+    assert api.post(url, json={**payload, "value": "Python"}).status_code == 409
+
+
+def test_guarded_field_save_rejects_stale_value_and_run_without_losing_other_fields(api, monkeypatch):
+    from uuid import uuid4
+
+    thread, _ = start_thread(api, monkeypatch, lambda r: DialogueClient(r))
+    url = f"/api/threads/{thread['id']}/fields"
+    initial = thread["draft"].copy()
+    api.post(url, json={"field": "tools", "value": "Excel"})
+    stale = {"field": "tools", "value": "SQLite", "before": initial["tools"], "run_id": thread["runs"][-1]}
+    assert api.post(url, json=stale).status_code == 409
+    assert api.post(url, json={**stale, "before": "Excel", "run_id": str(uuid4())}).status_code == 409
+    result = api.get(f"/api/threads/{thread['id']}").json()
+    assert result["draft"] == {**initial, "tools": "Excel"}
+
+
+def test_guarded_save_keeps_multi_field_proposal_for_explicit_decision(api, monkeypatch):
+    thread, _ = start_thread(api, monkeypatch, lambda r: DialogueClient(r, answer_proposal()))
+    thread = api.post(f"/api/threads/{thread['id']}/messages", json={"text": CHAT_TEXT}).json()
+    pending = thread["messages"][-1]
+    response = api.post(f"/api/threads/{thread['id']}/fields", json={"field": "tools", "value": "SQLite",
+        "before": thread["draft"]["tools"], "run_id": thread["runs"][-1]})
+    assert response.status_code == 409
+    result = api.get(f"/api/threads/{thread['id']}").json()
+    assert next(m for m in result["messages"] if m["id"] == pending["id"])["status"] == "pending"
+    assert result["draft"] == thread["draft"]
+
+
+def test_card_edit_reaches_new_model_input_and_preserves_frozen_run(api, monkeypatch):
+    thread, model = start_thread(api, monkeypatch, lambda r: DialogueClient(r))
+    run_id = thread["runs"][-1]
+    original = api.get(f"/api/runs/{run_id}").json()["request"]["brief"]
+    new_constraints = "Без доступа к сети; данные учебные"
+    url = f"/api/threads/{thread['id']}/fields"
+    assert api.post(url, json={"field": "constraints", "value": new_constraints,
+        "before": original["constraints"], "run_id": run_id}).status_code == 200
+    version = api.post(f"/api/threads/{thread['id']}/versions")
+    assert version.status_code == 200
+    child = api.get(f"/api/runs/{version.json()['runs'][-1]}").json()
+    assert child["request"]["brief"] == {**original, "constraints": new_constraints}
+    assert api.get(f"/api/runs/{run_id}").json()["request"]["brief"] == original
+    assert any(call[0] == "InputCard" and new_constraints in json.dumps(call[2], ensure_ascii=False) for call in model.calls)
+
+
 class DialogueClient(WorkflowClient):
     """Workflow fixtures plus a scripted dialogue answer; records every payload it receives."""
 
