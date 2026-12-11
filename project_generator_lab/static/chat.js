@@ -641,6 +641,10 @@ function unansweredQuestions(run) {
   return questionsOf(run).filter((q) => !applied.has(q.number) && !pending.has(q.number) && !optionalProgramQuestion(run, q));
 }
 function optionalProgramQuestion(run, question) {
+  // New runs already filter context before demo mode clears blocking flags. Any
+  // question retained by that policy must stay visible, including critical ones.
+  const version = String(run.prompt_version || '0').split('.').map(Number);
+  if (version[0] > 1 || (version[0] === 1 && version[1] >= 4)) return false;
   const dependencies = question.depends_on || [];
   const programme = dependencies.includes('program_outcomes')
     || (!dependencies.length && ['program.outcomes', 'program_outcomes'].includes(question.key));

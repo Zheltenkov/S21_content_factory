@@ -187,3 +187,11 @@ test('legacy optional programme question is not asked again or renumbered',()=>{
   js(`S.runs.run.input_card.questions[0].blocking=true`);
   assert.deepEqual(Array.from(js('unansweredQuestions(latest())'),q=>q.number),[1,2]);
 });
+
+test('new-policy critical questions remain visible after demo mode clears blocking',()=>{
+  const js=screen();js(`S.runs.run.prompt_version='1.4';S.runs.run.input_card.questions=[];
+    S.runs.run.concept={questions:[{key:'program.outcomes',question:'Нужно обязательное условие программы',
+      depends_on:['program_outcomes'],blocking:false,options:[]}]}`);
+  assert.equal(js('unansweredQuestions(latest()).length'),1);
+  assert.match(js('askNowBlock(latest())').textContent,/обязательное условие/);
+});
