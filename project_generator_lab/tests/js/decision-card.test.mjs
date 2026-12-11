@@ -24,20 +24,10 @@ test('compact summary counts unknown saved answers and does not call them confir
   assert.doesNotMatch(js('projectSnapshot')(run(js)).map(n=>n.textContent).join(''), /открытых условий: 1/);
 });
 
-test('compact card preserves exact outcomes while full claims start collapsed', () => {
-  const js=setup();
-  let node=js('cardMessage')(run(js),1);
-  assert.doesNotMatch(node.textContent,/Сравнивать SQL-запросы|Объяснять выбор индекса/);
-  node.byTag('button').find(n=>n.textContent.startsWith('Образовательные результаты')).listeners.click[0]();
-  node=js('cardMessage')(run(js),1);
-  node.byTag('button').find(n=>n.textContent.startsWith('Предложения и открытые условия')).listeners.click[0]();
-  node=js('cardMessage')(run(js),1);
-  assert.match(node.textContent,/Сравнивать SQL-запросы/);
-  assert.match(node.textContent,/Объяснять выбор индекса/);
-  assert.match(node.textContent,/Среда неизвестна/);
-  assert.doesNotMatch(node.textContent,/Служебная интерпретация ОР/);
-  assert.doesNotMatch(node.textContent,/Полная техническая интерпретация/);
-  assert.equal(node.byTag('button').find((n)=>n.textContent.includes('Основания разбора')).getAttribute('aria-expanded'),'false');
+test('input diagnostics never repeat source fields or another questionnaire', () => {
+  const js=setup(); const node=js('cardMessage')(run(js),1);
+  assert.doesNotMatch(node.textContent,/Сравнивать SQL|Объяснять выбор|Какой доступ к сети|Все вопросы|Данные проекта/);
+  assert.equal(node.byTag('button').find((n)=>n.textContent.startsWith('Основания разбора')).getAttribute('aria-expanded'),'false');
 });
 
 test('choice has no default, persists per exact question and project, and does not submit', () => {
@@ -180,7 +170,7 @@ test('model proposals appear separately and only when requested, never as saved 
   const before=JSON.stringify(js('S.thread.draft'));
   assert.doesNotMatch(js('decisionSummary')(run(js)).textContent,/Поменять цель|Среда неизвестна/);
   let node=js('cardMessage')(run(js),1);
-  node.byTag('button').find(n=>n.textContent.startsWith('Предложения и открытые условия')).listeners.click[0]();
+  node.byTag('button').find(n=>n.textContent.startsWith('Основания разбора')).listeners.click[0]();
   node=js('cardMessage')(run(js),1);
   assert.equal(node.textContent.split('Поменять цель по предложению ИИ').length-1,1);
   assert.equal(JSON.stringify(js('S.thread.draft')),before);

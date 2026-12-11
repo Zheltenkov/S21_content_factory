@@ -532,17 +532,18 @@ function timeline() {
     const run = S.runs[id];
     if (!run) return;
     const v = index + 1;
-    items.push({at: run.created_at, order: 0, node: () => inputsBubble(run, v)});
-    // The place in the curriculum is shown once, right after the first inputs: it does not change between versions.
-    if (index === 0 && S.thread.program_map) items.push({at: run.created_at, order: 0.5, node: () => programMapMessage(S.thread.program_map)});
+    // Source fields and curriculum context stay in the drawer; the dialogue starts with one question.
     if (run.freshness) items.push({at: run.freshness.checked_at, order: 3.5, node: () => freshnessMessage(run)});
-    if (run.input_card) items.push({at: (lastEvent(run, 'context', 'done') || run).at || run.created_at, order: 1, node: () => cardMessage(run, v)});
-    if (run.concept) items.push({at: (lastEvent(run, 'design', 'done') || {}).at || run.created_at, order: 2, node: () => conceptMessage(run, v)});
-    if (run.review) items.push({at: (lastEvent(run, 'review', 'done') || {}).at || run.created_at, order: 3, node: () => reviewMessage(run, v)});
+    if (run.id === latest().id && run.concept) items.push({at: (lastEvent(run, 'design', 'done') || {}).at || run.created_at, order: 2, node: () => conceptMessage(run, v)});
+    if (run.id === latest().id && run.review) items.push({at: (lastEvent(run, 'review', 'done') || {}).at || run.created_at, order: 3, node: () => reviewMessage(run, v)});
     if (run.approved_at) items.push({at: run.approved_at, order: 4, node: () => h('div', {class: 'divider', text: `версия ${v} · замысел согласован`})});
-    if (['failed', 'interrupted'].includes(run.status)) items.push({at: (run.events[run.events.length - 1] || run).at || run.created_at, order: 5, node: () => errorMessage(run, v, index === S.thread.runs.length - 1)});
+    if (['failed', 'interrupted'].includes(run.status) && !manualConceptPending(run)) items.push({at: (run.events[run.events.length - 1] || run).at || run.created_at, order: 5, node: () => errorMessage(run, v, index === S.thread.runs.length - 1)});
   });
-  for (const message of S.thread.messages) items.push({at: message.at, order: 1.5, node: () => messageNode(message)});
+  // Applied answers remain durable in the server history and model context, but take no room in the chat.
+  const hidden = settledAnswerMessages();
+  for (const message of S.thread.messages) {
+    if (!hidden.has(message.id)) items.push({at: message.at, order: 1.5, node: () => messageNode(message)});
+  }
   items.push(...Content.items());
   items.sort((a, b) => (Date.parse(a.at) - Date.parse(b.at)) || (a.order - b.order));
   const run = latest();
@@ -555,6 +556,18 @@ function timeline() {
   else if (run && !S.sending && S.content) items.push({node: () => Content.nextStep()});
   else if (run && !S.sending && S.thread.next_step) items.push({node: () => nextStepMessage(run, S.thread.next_step)});
   return items;
+}
+function settledAnswerMessages() {
+  const hidden = new Set(), messages = S.thread.messages || [];
+  messages.forEach((message, index) => {
+    // Mixed requests and pending/rejected changes still need an explicit decision and remain visible.
+    if (message.role !== 'assistant' || message.status !== 'applied' || !message.answers?.length
+      || message.notes?.length || (message.patches || []).some((patch) => patch.origin !== 'answer')) return;
+    hidden.add(message.id);
+    const human = messages[index - 1];
+    if (human?.role === 'methodologist' && human.run_id === message.run_id) hidden.add(human.id);
+  });
+  return hidden;
 }
 function assistant(meta, ...body) {
   return h('div', {class: 'assistant'}, h('span', {class: 'avatar', 'aria-hidden': 'true', text: '21'}),
@@ -634,8 +647,7 @@ function questionsBlock(run, questions) {
    Методолог жаловался: выдаёт три вопроса, ответил на первый, и за вторым надо листать ленту
    вверх, за третьим ещё выше. Вопросы и так лежат готовым списком, модель их не переспрашивает,
    поэтому показать текущий рядом с полем — это только отрисовка.
-   Список целиком остаётся в ленте: каждое сообщение чата стоит вызова модели, и ответить на
-   три вопроса разом дешевле, чем по очереди. */
+   Список и сохранённые ответы доступны в истории; в рабочей области вопрос только один. */
 function unansweredQuestions(run) {
   const {applied, pending} = answers(run);
   return questionsOf(run).filter((q) => !applied.has(q.number) && !pending.has(q.number) && !optionalProgramQuestion(run, q));
@@ -834,6 +846,8 @@ function decisionSummary(run) {
     briefChangeNotice(run), savedDecisions(run));
 }
 function askNowBlock(run) {
+  // A completed input stage must not leave a stale question over the next stage's progress.
+  if (['running', 'approved', 'failed', 'interrupted'].includes(run.status)) return null;
   const waiting = unansweredQuestions(run);
   const editing = editingQuestion(run), q = editing || waiting[0];
   // Saved answers remain editable in history; the input area contains only the current question.
@@ -853,9 +867,7 @@ function askNowBlock(run) {
       waiting.length > 1 ? h('span', {class: 'hint', text: `ещё ${waiting.length - 1}`}) : null),
     h('strong', {class: 'ask-now-text', text: expandOutcomes(run, q.question)}),
     q.why ? h('span', {class: 'hint', text: expandOutcomes(run, q.why)}) : null,
-    answerControls(run, q),
-    waiting.length > 1 ? h('details', {}, h('summary', {text: 'Все вопросы — можно ответить одним сообщением'}),
-      waiting.slice(1).map((item) => h('p', {text: `${item.number}. ${expandOutcomes(run, item.question)}`}))) : null);
+    answerControls(run, q));
 }
 /* Номер вопроса в сообщении — чтобы ответ не сопоставлялся догадкой: свободный ответ сервер
    тоже разбирает, но привязывает его к вопросу сам и может ошибиться номером.
@@ -886,27 +898,18 @@ function offTopicBlock(run, current) {
     h('div', {class: 'legend', text: 'Фрагмент файла, который вы согласились не учитывать, код убирает из всего, что читают модели, — и из контента тоже. Посторонний текст в полях задания убирается правкой поля.'}));
 }
 function cardMessage(run, v) {
+  // Diagnostic context is available on demand in the drawer, never as another questionnaire.
   const card = run.input_card;
-  const questions = questionsOf(run).filter((q) => q.stage === 'входы');
-  const current = run.id === latest().id;
-  const decisions = card.claims.filter((claim) => ['proposal', 'unknown', 'conflict'].includes(claim.kind));
-  return assistant(`разбор входов · версия ${v}`,
-    decisionSummary(run),
-    decisions.length ? collapsible(`decisions-${run.id}`, 'Предложения и открытые условия', String(decisions.length), false,
-      () => decisions.map((claim) => h('div', {class: 'card-row claim'}, kindTag(claim.kind), h('span', {text: expandOutcomes(run, claim.text)})))) : null,
-    collapsible(`claims-${run.id}`, 'Основания разбора', `${card.claims.length} ${plural(card.claims.length, 'утверждение', 'утверждения', 'утверждений')}`, false, () => [
-      ...Object.entries(AREAS).map(([area, label]) => {
-        const claims = card.claims.filter((c) => c.area === area);
-        return h('div', {class: 'card-row area'}, h('div', {class: 'area-name', text: label}),
-          h('div', {class: 'stack tight'}, claims.length ? claims.map((c) => h('div', {class: 'claim'}, kindTag(c.kind), h('span', {text: expandOutcomes(run, c.text)}))) : h('span', {class: 'hint', text: 'Нет утверждений'})));
-      }),
-      h('div', {class: 'legend', text: 'Задано — есть в форме или УП · Предложено — вариант ИИ, нужно согласие · Неизвестно — данных нет · Противоречие — источники расходятся'})]),
-    run.input_findings && run.input_findings.length ? collapsible(`inputs-${run.id}`, `Замечания к входам · ${run.input_findings.length}`, 'проверка кодом', false,
-      () => run.input_findings.map((f) => h('div', {class: 'card-row finding'}, h('strong', {text: expandOutcomes(run, f.message)}), f.suggestion ? h('p', {text: expandOutcomes(run, f.suggestion)}) : null))) : null,
-    offTopicBlock(run, current),
-    questions.length ? collapsible(`questions-${run.id}`, 'Все вопросы к входам', String(questions.length), false,
-      () => [questionsBlock(run, questions)]) : h('p', {class: 'hint', text: 'Вопросов к входам нет.'}));
+  return assistant(`основания разбора · версия ${v}`,
+    collapsible(`claims-${run.id}`, 'Основания разбора', String(card.claims.length), false,
+      () => card.claims.map((claim) => h('div', {class: 'card-row claim'}, kindTag(claim.kind),
+        h('span', {text: expandOutcomes(run, claim.text)})))),
+    run.input_findings?.length ? collapsible(`inputs-${run.id}`, 'Замечания к входам', String(run.input_findings.length), false,
+      () => run.input_findings.map((finding) => h('div', {class: 'card-row finding'},
+        h('strong', {text: expandOutcomes(run, finding.message)}), h('p', {text: finding.suggestion || ''})))) : null,
+    offTopicBlock(run, run.id === latest().id));
 }
+
 function detailsRows(pairs) {
   return pairs.filter(([, value]) => value && (!Array.isArray(value) || value.length)).map(([label, value]) =>
     h('div', {class: 'card-row'}, h('span', {class: 'section-label', text: label}), h('div', {class: 'task-sub', text: Array.isArray(value) ? value.map((item) => `• ${item}`).join('\n') : value})));
@@ -958,13 +961,16 @@ function taskRow(run, task, number, shares = {}) {
     h('span', {class: 'task-hours', text: `${num(task.hours)} ч`}));
 }
 function conceptMessage(run, v) {
+  if (run.id === latest().id && !Content.active() && ['review', 'interrupted'].includes(run.status) && isOpen(`concept-editor-${run.id}`, false)) {
+    // Editing replaces the read view, so the same task is never duplicated above its text boxes.
+    return assistant(`черновик замысла · версия ${v}`, conceptEditor(run));
+  }
   const c = run.concept, brief = run.request.brief;
   const main = c.tasks.filter((t) => !t.optional);
   const hours = main.reduce((sum, t) => sum + t.hours, 0);
   const required = outcomesOf(brief.outcomes).length;
   const covered = new Set(main.flatMap((t) => t.outcome_numbers));
   const missing = Array.from({length: required}, (_, i) => i + 1).filter((n) => !covered.has(n));
-  const questions = questionsOf(run).filter((q) => q.stage === 'замысел');
   const budget = brief.hours ? `${num(hours)} из ${num(brief.hours)} ч` : `${num(hours)} ч`;
   const coverage = missing.length
     ? h('div', {class: 'status-line warn', text: `Не покрыты ОР: ${missing.map((n) => outcomeName(run, n)).join(', ')} · ${budget}`})
@@ -985,13 +991,79 @@ function conceptMessage(run, v) {
     h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('span', {class: 'title', text: `Замысел · ${main.length} ${plural(main.length, 'задание', 'задания', 'заданий')} · ${num(hours)} ч`}),
       h('a', {href: `api/runs/${run.id}/export/md`, text: 'Скачать текст'})), c.tasks.map((task, i) => taskRow(run, task, i + 1, shares[i])), coverage, goalLine),
     run.skill_block ? collapsible(`skills-${run.id}`, 'Развесовка навыков по заданиям', 'как на вкладке паспорта', false, () => skillsTable(run)) : null,
-    collapsible(`place-${run.id}`, 'Связь с блоком и программой, границы проекта', null, run.id === latest().id, () => detailsRows([
+    collapsible(`place-${run.id}`, 'Связь с блоком и программой, границы проекта', null, false, () => detailsRows([
       ['Контекст программы', c.program_summary], ['Роль проекта', c.project_role], ['Предполагаемая подготовка', c.prerequisites],
       ['Где пригодится дальше', c.later_use], ['За пределами проекта', c.out_of_scope], ['Что подготовить для генерации', c.material_gaps]]
       .map(([label, value]) => [label, Array.isArray(value) ? value.map((v) => expandOutcomes(run, v)) : expandOutcomes(run, value)]))),
     collapsible(`decisions-${run.id}`, `Обоснования · ${c.decisions.length}`, null, false, () => c.decisions.map((d) =>
       h('div', {class: 'card-row'}, h('div', {class: 'chips'}, kindTag(d.kind), h('strong', {text: d.title})), h('div', {class: 'task-sub', text: expandOutcomes(run, d.explanation)})))),
-    questions.length ? questionsBlock(run, questions) : null);
+    run.id === latest().id && !Content.active() && ['review', 'interrupted'].includes(run.status)
+      ? h('div', {class: 'actions'}, h('button', {type: 'button', class: 'button', text: 'Редактировать черновик замысла',
+        onClick: () => startConceptEdit(run)})) : null);
+}
+function startConceptEdit(run) {
+  S.open.set(`concept-editor-${run.id}`, true); render();
+  const editor = document.querySelector('.concept-editor');
+  editor?.scrollIntoView?.({block: 'start'});
+  editor?.querySelector?.('textarea')?.focus({preventScroll: true});
+}
+// A manual concept revision keeps a durable local draft and creates a new version without a model call.
+function conceptEditor(run) {
+  const threadId = S.thread.id, revision = S.thread.answer_revision;
+  const key = `concept-draft.${threadId}.${run.id}`;
+  const source = JSON.stringify(run.concept), saved = store.get(key, null);
+  const state = saved || {before: run.concept, concept: JSON.parse(source), revision};
+  const status = h('p', {class: 'hint', role: 'status'}), error = h('p', {class: 'hint', role: 'alert'});
+  const fields = [];
+  const persist = () => {
+    state.requestId = globalThis.crypto?.randomUUID?.() || 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+      const n = Math.floor(Math.random() * 16); return (c === 'x' ? n : (n & 3) | 8).toString(16);
+    });
+    try { localStorage.setItem(`${S.ns}.${key}`, JSON.stringify(state)); status.textContent = 'Черновик сохранён в этом браузере.'; }
+    catch { status.textContent = 'Браузер не сохранил черновик. Не закрывайте вкладку до отправки.'; }
+  };
+  const field = (object, name, label, id) => {
+    const input = h('textarea', {id, rows: '3', value: object[name] || '', 'aria-label': label,
+      onInput: () => { object[name] = input.value; persist(); }});
+    fields.push(input);
+    return h('label', {class: 'concept-edit-field'}, h('span', {text: label}), input);
+  };
+  const editor = h('section', {class: 'concept-editor', 'aria-label': 'Редактор черновика замысла'},
+    h('h3', {text: 'Черновик замысла'}),
+    h('p', {class: 'hint', text: 'Меняйте текст прямо здесь. ОР, часы и ограничения сохраняются. После сохранения нужна повторная проверка.'}),
+    field(state.concept, 'title', 'Название замысла', 'concept-title'),
+    field(state.concept, 'student_result', 'Итоговая работа участника', 'concept-result'),
+    ...state.concept.tasks.map((task, index) => h('fieldset', {class: 'concept-edit-task'},
+      h('legend', {text: `Задание ${index + 1} · ${num(task.hours)} ч`}),
+      ...[['title','Название задания'], ['action','Что делает участник'], ['deliverable','Что сдаёт'],
+        ['peer_check','Как проверяет пир'], ['independent_choice','Что решает самостоятельно'], ['support','Материалы и подсказки']]
+        .map(([name,label]) => field(task, name, `${index + 1}. ${label}`, `concept-task-${index}-${name}`)))),
+    status, error);
+  const save = h('button', {type: 'button', class: 'button primary', text: 'Сохранить правки замысла'});
+  save.addEventListener('click', async () => {
+    if (S.sending) return;
+    if (S.thread?.id !== threadId || latest()?.id !== run.id) { error.textContent = 'Откройте исходный проект. Черновик сохранён.'; return; }
+    if (state.revision !== S.thread.answer_revision || JSON.stringify(state.before) !== source) {
+      error.textContent = 'Входы или замысел изменились. Черновик сохранён: сверьте его с текущей версией.'; return;
+    }
+    if (!state.requestId) persist();
+    save.disabled = true; fields.forEach((input) => { input.disabled = true; }); error.textContent = '';
+    try {
+      const next = await post(`api/threads/${encodeURIComponent(threadId)}/concept`,
+        {request_id: state.requestId, run_id: run.id, revision: state.revision, before: state.before, concept: state.concept});
+      localStorage.removeItem(`${S.ns}.${key}`);
+      if (S.thread?.id !== threadId) return;
+      S.thread = next; S.open.delete(`concept-editor-${run.id}`);
+      await refreshRuns(true); await Content.refresh(); remember(); render(true);
+    } catch (problem) { error.textContent = `${problem.message} Ваш черновик сохранён; можно повторить отправку.`; }
+    finally { save.disabled = false; fields.forEach((input) => { input.disabled = false; }); }
+  });
+  editor.append(h('div', {class: 'actions'}, save, h('button', {type:'button', class:'button', text:'Закрыть без отправки',
+    onClick: () => { S.open.delete(`concept-editor-${run.id}`); render(); }}),
+    h('button', {type:'button', class:'button', text:'Отменить мои правки', onClick: () => {
+      localStorage.removeItem(`${S.ns}.${key}`); S.open.delete(`concept-editor-${run.id}`); render();
+    }})));
+  return editor;
 }
 const locationLabel = (loc) => (loc.startsWith('tasks.') ? `задание ${loc.slice(6)}` : loc.startsWith('decisions.') ? `обоснование ${loc.slice(10)}` : loc === 'tasks' ? 'задания' : loc);
 function reviewMessage(run, v) {
@@ -1113,23 +1185,25 @@ function chip(label, onClick, kind = '') {
 }
 function nextStepMessage(run, step) {
   // Suggestions, as in a chat assistant: the stage action first, then shortcuts. A click is a reply in the dialogue.
+  const manualReview = manualConceptPending(run);
   const chips = [];
   if (step.action === 'approve') {
     chips.push(chip('Согласовать и подготовить первое задание', () => approveAndSample(run), 'primary'));
     chips.push(chip('Только согласовать', () => advance('approve', 'Только согласовать')));
-  } else if (step.action) chips.push(chip(step.button, () => advance(step.action, step.button), 'primary'));
+  } else if (step.action) chips.push(chip(manualReview ? 'Проверить правки замысла' : step.button, () => advance(step.action, step.button), 'primary'));
   // Direct edits return to the same source card instead of asking the model to rewrite existing inputs.
   if (step.edit_hint) chips.push(chip('Изменить данные проекта', focusWorkingBrief));
-  if (run.concept && run.status === 'review') chips.push(chip('Изменить задание…', () => prefill('Задание ')));
+  if (run.concept && run.status === 'review') chips.push(chip('Редактировать замысел', () => startConceptEdit(run)));
   if (run.concept && ['review', 'approved'].includes(run.status)) {
     const label = run.freshness ? 'Проверить актуальность ещё раз' : 'Проверить актуальность в интернете';
     chips.push(chip(label, () => checkFreshness(label)));
   }
   if (run.concept) chips.push(h('a', {class: 'chip-action ghost', href: `api/runs/${run.id}/export/md`, text: 'Скачать замысел'}));
   const instruction = run.status === 'input_review' && step.action === 'confirm_inputs'
-    ? 'Проверьте данные проекта и подготовьте замысел. Вопросы без ответа останутся открытыми условиями.' : step.text;
+    ? (unansweredQuestions(run).length ? 'Уточните детали ниже или подготовьте замысел с открытыми условиями.' : 'Уточнения учтены. Можно подготовить черновик замысла.') : run.status === 'review' && step.action === 'approve'
+      ? 'Текст можно поправить в черновике. После сохранения проверим правки ещё раз; согласование фиксирует проверенную версию.' : step.text;
   return assistant('что дальше',
-    h('p', {class: 'prose'}, h('b', {text: `${step.title}. `}), instruction),
+    h('p', {class: 'prose'}, h('b', {text: manualReview ? 'Правки сохранены. ' : `${run.status === 'review' && step.action === 'approve' ? 'Черновик замысла готов' : step.title}. `}), manualReview ? 'Проверим отредактированный замысел. Задания заново генерироваться не будут.' : instruction),
     chips.length ? h('div', {class: 'suggestions', role: 'group', 'aria-label': 'Что можно сделать дальше'}, chips) : null,
     h('small', {class: 'route', text: step.route}));
 }
@@ -1279,6 +1353,11 @@ function reviseTask(number, title) {
   addToComposer(`Задание ${number} «${title}»: `);
 }
 function autoGrow() { const text = $('#composerText'); text.style.height = 'auto'; text.style.height = `${Math.min(text.scrollHeight, 160)}px`; }
+function manualConceptPending(run) {
+  return run.status === 'interrupted' && run.concept && !run.review && run.baseline_concept
+    && run.changes?.some((change) => change.location === 'concept')
+    && run.events?.at(-1)?.stage === 'design' && run.events.at(-1).status === 'done';
+}
 function journeyState(run, content, checked = false) {
   const c = content?.exists && content.id === run.id ? content : null;
   const plan = c?.handoff?.tasks || [], planned = new Set(plan.map((task) => task.number));
@@ -1302,6 +1381,7 @@ function journeyState(run, content, checked = false) {
     status = 'Образец сохранён. Теперь уточните подачу и название в контексте готового задания.';
   }
   if (['failed', 'interrupted'].includes(run.status)) status = 'Подготовка остановлена. Готовые этапы сохранены; продолжить можно в чате.';
+  if (manualConceptPending(run)) status = 'Правки замысла сохранены. Следующий шаг — повторная проверка.';
   return {steps, current, status, count: plan.length ? `Подготовлено ${new Set(tasks.map((task) => task.number)).size} из ${plan.length} заданий по замыслу` : ''};
 }
 function focusWorkingBrief() {
@@ -1406,6 +1486,10 @@ function waiting(label, note) { S.sending = true; S.pendingText = label; S.pendi
 function done() { S.sending = false; S.pendingText = ''; S.pendingNote = ''; }
 function canAdvanceQuestions(run) {
   if (!run || !['input_review', 'review'].includes(run.status)) return true;
+  const conceptDraft = store.get(`concept-draft.${S.thread.id}.${run.id}`, null);
+  if (conceptDraft && JSON.stringify(conceptDraft.concept) !== JSON.stringify(conceptDraft.before)) {
+    notifyConv('В замысле есть несохранённая правка. Сохраните её перед согласованием или повторной проверкой.'); return false;
+  }
   const unsaved = Object.keys(S.thread.fields || {}).some((key) => {
     const draft = store.get(briefDraftKey(S.thread.id, run.id, key), null);
     return draft && JSON.stringify(parseValue(key, draft.raw)) !== JSON.stringify(S.thread.draft[key]);
@@ -1454,18 +1538,26 @@ async function approveAndSample(run) {
   });
 }
 function advance(action, label) {
-  if (['confirm_inputs', 'keep_hours', 'new_version', 'apply_and_continue', 'approve'].includes(action) && !canAdvanceQuestions(latest())) return;
-  // Shown at once as the methodologist's reply; the server stores the same words in the history.
+  if (['confirm_inputs', 'keep_hours', 'new_version', 'apply_and_continue', 'approve', 'resume'].includes(action) && !canAdvanceQuestions(latest())) return;
+  const threadId = S.thread.id;
   waiting(label, 'Запускаю…');
   return act(async () => {
     try {
-      S.thread = await post(`api/threads/${S.thread.id}/advance`, {action});
+      const next = await post(`api/threads/${encodeURIComponent(threadId)}/advance`, {action});
+      if (S.thread?.id !== threadId) return;
+      S.thread = next;
       await refreshRuns(false);
+      if (S.thread?.id !== threadId) return;
+      // A fast stage may finish between POST acknowledgement and the run read; refresh its actual next action.
+      const fresh = await api(`api/threads/${encodeURIComponent(threadId)}`);
+      if (S.thread?.id !== threadId) return;
+      S.thread = fresh;
       await Content.refresh();
     } finally { done(); }
-    render(true); remember(); schedulePoll(); refreshBudget();
+    if (S.thread?.id === threadId) { render(true); remember(); schedulePoll(); refreshBudget(); }
   }).finally(() => { if (S.sending) { done(); render(); } });
 }
+
 function checkFreshness(label) {
   const run = latest();
   waiting(label, 'Ищу в интернете: сервисы, тарифы, версии, свежие примеры…');
@@ -1603,6 +1695,8 @@ function contextTab(run) {
   const stageNames = {context: 'Разбор входов', design: 'Замысел', review: 'Проверка'};
   const calls = run.events.filter((e) => e.status === 'done' && e.model);
   const nodes = [
+    run.input_card ? cardMessage(run, S.thread.runs.indexOf(run.id) + 1) : null,
+    S.thread.program_map ? programMapMessage(S.thread.program_map) : null,
     h('div', {class: 'ctx-block'}, h('h3', {text: 'Что получают модели'}),
       h('p', {class: 'hint', text: 'Разбор, замысел и проверка получают задание, строку и карту УП, отобранные фрагменты материалов и расчёты кода: место в программе и бюджет часов. Переписку чата они не получают — только задание, которое она меняет.'})),
     h('div', {class: 'ctx-block'}, h('h3', {text: `Вызовы моделей · правила ${run.prompt_version}`}),

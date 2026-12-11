@@ -25,6 +25,7 @@ from .concept import runs  # noqa: E402
 from .concept.dialogue import router as dialogue_router  # noqa: E402
 from .concept.freshness import router as freshness_router  # noqa: E402
 from .concept.freshness import search_model  # noqa: E402
+from .concept.manual_concept import router as manual_concept_router  # noqa: E402
 from .concept.planning import PROMPT_VERSION  # noqa: E402
 from .content import api as content  # noqa: E402
 from .content.writer import CONTENT_VERSION  # noqa: E402
@@ -163,6 +164,7 @@ async def configuration():
 app.include_router(runs.router)
 app.include_router(dialogue_router)
 app.include_router(freshness_router)
+app.include_router(manual_concept_router)
 # The content stage reads an approved concept only through the bridge: the modules never import each other.
 content.configure(handoff=bridge.handoff)
 app.include_router(content.router)
