@@ -9,6 +9,7 @@ from typing import Literal
 
 from ..core.llm import ModelClient
 from . import skills
+from .answer_choices import actionable_questions
 from .collaboration import effective_resolutions, resolved
 from .input_semantics import input_semantics, program_map, program_position
 from .models import (
@@ -41,7 +42,7 @@ from .workload import check as workload_check
 from .workload import overflow
 
 PROMPTS = Path(__file__).parent / "prompts"
-PROMPT_VERSION = "1.3"
+PROMPT_VERSION = "1.4"
 # Rule sets are frozen per run like prompts: a resumed run keeps the rules it started with.
 RULES = Path(__file__).parent / "config"
 RULE_FILES = {"program_rules": "program_rules.md", "platform": "platform.md"}
@@ -419,6 +420,7 @@ async def prepare(run: Run, save: Callable[[Run], None], client: ModelClient, re
             # Keep model attempts for diagnosis, but do not ask an unchanged, already resolved question again.
             card.questions = [q for q in card.questions if not resolved(q.question, q.key, run.request.brief.model_dump(),
                                                                         run.request.resolved_questions)]
+            card.questions = actionable_questions(card.questions, run.request.brief)
             unresolved_blocking = any(q.blocking for q in card.questions)
             run.input_findings = input_review_findings(run)
             apply_demo_policy(run)
@@ -454,6 +456,7 @@ async def prepare(run: Run, save: Callable[[Run], None], client: ModelClient, re
                     task.skills = {}
             concept.questions = [q for q in concept.questions if not resolved(q.question, q.key, run.request.brief.model_dump(),
                                                                              effective_resolutions(run))]
+            concept.questions = actionable_questions(concept.questions, run.request.brief)
             run.concept = concept
             if run.baseline_concept:
                 from .models import RevisionChange

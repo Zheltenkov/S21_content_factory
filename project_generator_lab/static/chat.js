@@ -577,7 +577,10 @@ function kindTag(kind) { const [label, tone] = KIND[kind] || ['Неизвест�
 function questionsOf(run) {
   const original = ((run.input_attempts || [])[(run.input_attempts || []).length - 1] || {}).questions || [];
   const list = [];
-  ((run.input_card && run.input_card.questions) || []).forEach((q, i) => list.push({...q, number: list.length + 1, stage: 'входы', important: Boolean(original[i] && original[i].blocking)}));
+  ((run.input_card && run.input_card.questions) || []).forEach((q) => {
+    const source = original.find((item) => item.question === q.question && (!q.key || item.key === q.key));
+    list.push({...q, number: list.length + 1, stage: 'входы', important: Boolean(source?.blocking)});
+  });
   ((run.concept && run.concept.questions) || []).forEach((q) => list.push({...q, number: list.length + 1, stage: 'замысел', important: false}));
   return list;
 }
@@ -614,6 +617,8 @@ function questionUnknown(run, question) {
   return state === 'unknown';
 }
 function questionsBlock(run, questions) {
+  questions = questions.filter((q) => !optionalProgramQuestion(run, q));
+  if (!questions.length) return null;
   const {applied, pending} = answers(run);
   const current = run.id === latest().id;
   return h('div', {class: 'stack'}, h('div', {class: 'section-label', text: `Вопросы · ${questions.length}`}),
@@ -633,7 +638,16 @@ function questionsBlock(run, questions) {
    три вопроса разом дешевле, чем по очереди. */
 function unansweredQuestions(run) {
   const {applied, pending} = answers(run);
-  return questionsOf(run).filter((q) => !applied.has(q.number) && !pending.has(q.number));
+  return questionsOf(run).filter((q) => !applied.has(q.number) && !pending.has(q.number) && !optionalProgramQuestion(run, q));
+}
+function optionalProgramQuestion(run, question) {
+  const dependencies = question.depends_on || [];
+  const programme = dependencies.includes('program_outcomes')
+    || (!dependencies.length && ['program.outcomes', 'program_outcomes'].includes(question.key));
+  const brief = run.id === latest()?.id ? S.thread.draft : run.request.brief;
+  // Suppress only a known optional context request. Keep original numbers, history and explicit editing.
+  return programme && !question.important && !question.blocking && !question.options?.length
+    && !brief.program_outcomes?.trim() && dependencies.every((key) => ['program_outcomes', 'program', 'block'].includes(key));
 }
 // Answer drafts are independent of chat prose and scoped to the exact project, run and question.
 const answerDrafts = new Map();
@@ -735,9 +749,12 @@ function answerControls(run, question) {
     h('button', {type: 'button', class: 'button small', text: 'Сверено с текущими входами', onClick: () => { state.revision = originRevision; persist(); reconcile.hidden = true; }})) : null;
   return h('div', {class: 'answer-controls'}, reconcile, options.length ? h('fieldset', {class: 'answer-options'},
     h('legend', {text: 'Выберите один вариант'}), radios) : null,
-    recovery, h('small', {class: 'hint', text: 'Свободный ответ или дополнение напишите в нижнем поле чата.'}),
+    recovery, h('small', {class: 'hint', text: options.length ? 'Свободный ответ или дополнение напишите в нижнем поле чата.'
+      : 'Если эти сведения известны, напишите их в чате. Можно продолжить и без них — мы не будем их выдумывать.'}),
     options.length ? h('div', {class: 'actions'}, button, clearChoice) : null, persistence, error,
-    h('small', {class: 'hint', text: 'Если перейти дальше без ответа, сохраним «Пока неизвестно». Сохранение варианта не запускает следующий этап.'}));
+    h('small', {class: 'hint', text: options.length
+      ? 'Если перейти дальше без ответа, сохраним «Пока неизвестно». Сохранение варианта не запускает следующий этап.'
+      : 'Без ответа при переходе дальше сохраним статус «Пока неизвестно».'}));
 }
 // Read saved decisions only: selected options and unsent chat prose are not accepted requirements.
 function decisionRecords(run) {
@@ -793,13 +810,19 @@ function decisionSummary(run) {
   const waiting = unansweredQuestions(run).length;
   const editable = run.id === latest().id && Boolean(S.thread.fields);
   const mainFields = ['outcomes', 'audience', 'start_level', 'start_skills', 'hours', 'tools', 'constraints'];
+  const extras = editable ? Object.keys(S.thread.fields).filter((key) => !mainFields.includes(key)
+    && (key !== 'curriculum_policy' || run.request.curriculum)) : [];
+  const filled = extras.filter((key) => (!isEmpty(S.thread.draft[key]) && S.thread.draft[key] !== false) || S.fieldEdit === `card:${key}`);
+  const empty = extras.filter((key) => !filled.includes(key));
   return h('div', {class: 'decision-summary'},
     h('h3', {text: 'Решения перед подготовкой проекта'}),
     editable ? h('p', {class: 'hint', text: 'Проверьте данные. Карандаш рядом с полем — изменить прямо здесь. Сохранённые правки учтём при следующей подготовке.'}) : null,
     editable ? h('div', {class: 'decision-fields'}, mainFields.filter((key) => key in S.thread.fields).map((key) => fieldNode(key, 'card')))
       : h('ol', {class: 'decision-outcomes'}, outcomesOf(run.request.brief.outcomes).map((text) => h('li', {text}))),
     editable ? collapsible(`brief-extra-${run.id}`, 'Остальные входные данные', null, false,
-      () => Object.keys(S.thread.fields).filter((key) => !mainFields.includes(key)).map((key) => fieldNode(key, 'card'))) : null,
+      () => [...filled.map((key) => fieldNode(key, 'card')),
+        empty.length ? collapsible(`brief-empty-${run.id}`, 'Добавить недостающие сведения', String(empty.length), false,
+          () => empty.map((key) => fieldNode(key, 'card'))) : null]) : null,
     briefChangeNotice(run),
     h('p', {class: 'hint', text: `${waiting} ${plural(waiting, 'вопрос', 'вопроса', 'вопросов')} без ответа · ${consequential.length} предложений и условий в исходном разборе${unknown ? ` · неизвестных уточнений: ${unknown}` : ''}`}),
     consequential.slice(0, 3).map((claim) => h('div', {class: 'claim'}, kindTag(claim.kind), h('span', {text: expandOutcomes(run, claim.text)}))),
@@ -809,12 +832,8 @@ function decisionSummary(run) {
 function askNowBlock(run) {
   const waiting = unansweredQuestions(run);
   const editing = editingQuestion(run), q = editing || waiting[0];
-  const recent = decisionRecords(run).filter((answer) => answer.status === 'applied').at(-1);
-  const receipt = recent ? h('details', {class: `question-receipt${recent.state === 'unknown' ? ' unknown' : ''}`},
-    h('summary', {text: recent.state === 'unknown' ? 'Открытое условие сохранено' : 'Уточнение сохранено'},
-      h('span', {class: 'decision-preview', text: recent.answer})),
-    h('strong', {text: recent.question}), h('p', {text: recent.answer}), decisionEditButton(run, recent)) : null;
-  if (!q) return receipt ? h('div', {class: 'ask-now-body'}, receipt) : null;
+  // Saved answers remain editable in history; the input area contains only the current question.
+  if (!q) return null;
   const total = questionsOf(run).length;
   const previous = editing ? decisionRecords(run).find((answer) => answer.question === editing.question) : null;
   return h('div', {class: 'ask-now-body'},
@@ -823,7 +842,7 @@ function askNowBlock(run) {
         const box = $('#composerText');
         if ((box?.value || '').trim() === `Вопрос ${q.number}:`) box.value = '';
         S.questionEdit = null; render();
-      }})) : receipt,
+      }})) : null,
     h('div', {class: 'ask-now-head'}, h('span', {class: 'num', text: String(q.number)}),
       h('span', {class: 'section-label', text: `Вопрос ${q.number} из ${total}`}),
       q.important ? h('span', {class: 'tag warn', text: 'Важно'}) : null,
@@ -1252,7 +1271,7 @@ function reviseTask(number, title) {
   // The verdict lands in concept_feedback, which the designer reads in the next version; the chat itself is not passed on.
   addToComposer(`Задание ${number} «${title}»: `);
 }
-function autoGrow() { const text = $('#composerText'); text.style.height = 'auto'; text.style.height = `${Math.min(text.scrollHeight, 240)}px`; }
+function autoGrow() { const text = $('#composerText'); text.style.height = 'auto'; text.style.height = `${Math.min(text.scrollHeight, 160)}px`; }
 function journeyState(run, content, checked = false) {
   const c = content?.exists && content.id === run.id ? content : null;
   const plan = c?.handoff?.tasks || [], planned = new Set(plan.map((task) => task.number));
@@ -1276,12 +1295,7 @@ function journeyState(run, content, checked = false) {
     status = 'Образец сохранён. Теперь уточните подачу и название в контексте готового задания.';
   }
   if (['failed', 'interrupted'].includes(run.status)) status = 'Подготовка остановлена. Готовые этапы сохранены; продолжить можно в чате.';
-  const goal = ['failed', 'interrupted'].includes(run.status) ? 'Ближайшая цель — продолжить подготовку'
-    : written ? (checked && critics ? 'Рассмотрите результаты проверки' : 'Ближайшая цель — проверить готовый проект')
-      : first?.status === 'approved' ? 'Ближайшая цель — собрать проект целиком'
-        : first ? 'Первое задание готово — посмотрите, подходит ли направление'
-          : 'Ближайшая цель — получить первое задание';
-  return {steps, current, status, goal, count: plan.length ? `Подготовлено ${new Set(tasks.map((task) => task.number)).size} из ${plan.length} заданий по замыслу` : ''};
+  return {steps, current, status, count: plan.length ? `Подготовлено ${new Set(tasks.map((task) => task.number)).size} из ${plan.length} заданий по замыслу` : ''};
 }
 function projectSnapshot(run) {
   const brief = S.thread.draft || run.request.brief, changed = Boolean(S.thread.draft_changes?.length);
@@ -1311,9 +1325,9 @@ function renderHeader(run) {
   $('#stepper').replaceChildren(...steps.map(([label, done], i) => h('li', {class: i === current ? 'current' : done ? 'done' : '', 'aria-current': i === current ? 'step' : null},
     done && i !== current ? icon('check') : h('b', {text: `0${i + 1}`}), h('span', {text: label}))));
   if ($('#journeyStatus').textContent !== journey.status) $('#journeyStatus').textContent = journey.status;
-  $('#journeyGoal').textContent = S.thread.draft_changes?.length && run.concept ? 'Ближайшая цель — обновить замысел по вашим правкам' : journey.goal;
   $('#journeyCount').textContent = journey.count;
   $('#readyParts').hidden = !(S.content?.id === run.id && S.content?.tasks?.length);
+  $('#journeyDetails').hidden = !journey.count && $('#readyParts').hidden;
   $('#projectSnapshot').replaceChildren(...projectSnapshot(run));
   // One reading focus: a large preview and a large question must not consume the viewport together.
   $('#projectSnapshot').ontoggle = () => { if (latest()?.id === run.id) renderAskNow(run); };
@@ -1523,7 +1537,7 @@ function briefFieldForm(key, context) {
   return form;
 }
 function fieldNode(key, context = 'panel') {
-  const t = S.thread, value = t.draft[key], label = t.fields[key];
+  const t = S.thread, value = t.draft[key], label = key === 'program_outcomes' ? 'Результаты всей программы (не этого проекта)' : t.fields[key];
   const pending = (t.pending_fields || []).includes(key), changed = (t.draft_changes || []).includes(key);
   const editing = S.fieldEdit === `${context}:${key}`;
   const draft = store.get(briefDraftKey(t.id, latest().id, key), null);
@@ -1537,7 +1551,7 @@ function fieldNode(key, context = 'panel') {
         S.fieldEdit = `${context}:${key}`; render(); document.getElementById(`brief-${context}-${key}`)?.focus();
       }}, icon('pencil'))),
     !editing && draft ? h('small', {class: 'hint', text: 'Есть сохранённый черновик правки'}) : null,
-    content);
+    content, key === 'program_outcomes' ? h('small', {class: 'hint', text: 'Заполняйте, если известны результаты всей программы. Результаты этого проекта указаны выше отдельно.'}) : null);
 }
 function staticField(label, text, empty) {
   return h('div', {class: 'brief-field'}, h('div', {class: 'brief-field-head'}, h('span', {class: 'label', text: label})), h('div', {class: empty ? 'empty' : 'value', text}));

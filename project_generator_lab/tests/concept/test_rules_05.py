@@ -103,7 +103,7 @@ async def test_rules_are_frozen_with_the_run_and_passed_to_every_model():
     run = new_run()
     client = WorkflowClient(run.request)
     await run_to_review(run, client)
-    assert run.prompt_version == PROMPT_VERSION == "1.3"
+    assert run.prompt_version == PROMPT_VERSION == "1.4"
     assert set(RULE_FILES) <= set(run.prompt_snapshots)
     assert "клонирует репозиторий" in run.prompt_snapshots["program_rules"]
     assert "ARM" in run.prompt_snapshots["platform"]

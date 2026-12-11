@@ -61,3 +61,20 @@ def test_single_shared_repair_preserves_inputs_and_keeps_warning_on_failure(fixe
     assert request.model_dump_json() == before
     assert len(run.input_attempts) == 2 and not run.input_attempts[0].questions[0].options
     assert bool(choice_issues(run.input_card.questions)) is not fixed
+
+
+def test_optional_programme_context_does_not_create_a_second_outcomes_interview():
+    from project_generator_lab.concept.answer_choices import actionable_questions
+    brief = request_fixture().brief
+    brief.program_outcomes = ''
+    optional = question(depends_on=['program_outcomes', 'program'])
+    critical = optional.model_copy(update={'blocking': True})
+    mixed = question(depends_on=['program_outcomes', 'constraints'])
+    choice = question(['Продолжим по проекту', 'Уточним требования'], ['program_outcomes'])
+    keep = question(depends_on=['software'])
+    before = brief.model_dump_json()
+    legacy = optional.model_copy(update={'key': 'program.outcomes', 'depends_on': []})
+    assert actionable_questions([optional, legacy, critical, mixed, choice, keep], brief) == [critical, mixed, choice, keep]
+    assert brief.model_dump_json() == before
+    brief.program_outcomes = 'Разрабатывать и проверять решение целиком'
+    assert actionable_questions([optional], brief) == [optional]

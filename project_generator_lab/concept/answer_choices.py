@@ -2,6 +2,19 @@
 from .models import Brief, Finding, Question
 
 
+def actionable_questions(questions: list[Question], brief: Brief) -> list[Question]:
+    """Absent optional programme results remain context, not another mandatory interview.
+
+    Keep real choices, explicitly critical questions and mixed dependencies. Never infer
+    programme outcomes from the project's outcomes or from a programme's name.
+    """
+    return [q for q in questions if not (
+        not q.blocking and not q.options and not brief.program_outcomes.strip()
+        and ("program_outcomes" in q.depends_on or (not q.depends_on and q.key in {"program.outcomes", "program_outcomes"}))
+        and set(q.depends_on) <= {"program_outcomes", "program", "block"}
+    )]
+
+
 def choice_issues(questions: list[Question]) -> list[Finding]:
     schema = Brief.model_json_schema()
     categorical = {"format"}

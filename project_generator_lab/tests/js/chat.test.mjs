@@ -539,8 +539,9 @@ function threadWithQuestions(messages = []) {
       {question: 'Сколько часов на проект?', why: 'Расходятся форма и план'},
       {question: 'Нужна ли групповая работа?', why: 'Формат не задан'},
     ]},
-    input_attempts: [{questions: [{blocking: true}, {blocking: false}, {blocking: false}]}],
+    input_attempts: [],
   };
+  run.input_attempts = [{questions: run.input_card.questions.map((q, i) => ({...q, blocking: i === 0}))}];
   return {run, thread: {runs: ['r1'], messages}};
 }
 

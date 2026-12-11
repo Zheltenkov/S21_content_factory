@@ -40,7 +40,7 @@ test('unknown and pending decisions do not count as confirmed answers',()=>{
   const js=screen();saveAnswer(js,1,'Пока неизвестно','unknown');saveAnswer(js,2,'Обсудим вместе','answered','pending');
   const text=textOf(js('projectSnapshot(latest())'));
   assert.match(text,/Сохранено уточнений: 0/);assert.match(text,/открытых условий: 1/);assert.match(text,/ждут решения: 1/);
-  assert.match(js('askNowBlock(latest())').textContent,/Открытое условие сохранено/);
+  assert.equal(js('askNowBlock(latest())'),null);
 });
 
 test('saved question is collapsed and can be reopened without changing the saved answer',()=>{
@@ -97,15 +97,17 @@ test('field editing folds the question area without discarding a selected answer
   assert.equal(js('answerDraft(answerDraftKey(latest(),questionsOf(latest())[0])).mode'),'1');
 });
 
-test('nearest goal follows actual work, and has no invented completion percentage',()=>{
+test('compact progress follows real work without a goal headline',()=>{
   const js=screen(),run=js('latest()'),state=js('journeyState');
-  assert.match(state(run,null).goal,/получить первое задание/);
+  assert.equal(state(run,null).current,1);
+  assert.equal(state(run,null).count,'');
   const content={id:'run',exists:true,handoff:{tasks:[{number:1}]},tasks:[{number:1,status:'draft'}],next_step:{}};
-  assert.match(state(run,content).goal,/Первое задание готово/);
-  content.tasks[0].status='approved';assert.match(state(run,content).goal,/собрать проект целиком/);
-  content.next_step.bundle_written=true;assert.match(state(run,content).goal,/проверить готовый проект/);
-  assert.doesNotMatch(state(run,content).goal,/%/);
-  run.status='failed';assert.match(state(run,null).goal,/продолжить подготовку/);
+  assert.equal(state(run,content).current,1);
+  run.status='approved';assert.equal(state(run,content).current,2);
+  content.tasks[0].status='approved';assert.equal(state(run,content).current,3);
+  content.next_step.bundle_written=true;assert.equal(state(run,content).current,4);
+  assert.match(state(run,content).count,/Подготовлено 1 из 1/);
+  assert.equal('goal' in state(run,content),false);
 });
 
 test('preview and questions share reading space without clearing answer drafts',()=>{
@@ -134,4 +136,54 @@ test('moving to content removes only a bare question template, never a handwritt
   assert.equal(js('$("#composerText").value'),'');
   js(`$('#composerText').value='Вопрос 1: моё важное уточнение';renderAskNow(latest())`);
   assert.equal(js('$("#composerText").value'),'Вопрос 1: моё важное уточнение');
+});
+
+test('answer area never repeats a saved answer and disappears after the final answer',()=>{
+  const js=screen();saveAnswer(js,1,'Учебные интервью');
+  const current=js('askNowBlock(latest())');
+  assert.match(current.textContent,/Кто проверяет выводы/);
+  assert.doesNotMatch(current.textContent,/Уточнение сохранено|Учебные интервью/);
+  saveAnswer(js,2,'Другой участник');
+  assert.equal(js('askNowBlock(latest())'),null);
+  assert.match(js('savedDecisions(latest())').textContent,/Учебные интервью|Другой участник/);
+});
+
+test('empty programme fields are optional and never replace project outcomes',()=>{
+  const js=screen();
+  js(`S.thread.fields.program_outcomes='ОР программы';S.thread.fields.customer_requirements='Требования заказчика';
+    S.thread.draft.program_outcomes='';S.thread.draft.customer_requirements='';S.open.set('brief-extra-run',true)`);
+  let card=js('decisionSummary(latest())');
+  assert.match(card.textContent,/Обосновывать выводы/);
+  assert.doesNotMatch(card.textContent,/Результаты всей программы|Требования заказчика/);
+  js(`S.open.set('brief-empty-run',true)`);card=js('decisionSummary(latest())');
+  assert.match(card.textContent,/Результаты всей программы \(не этого проекта\)/);
+  js(`S.open.set('brief-empty-run',false);S.thread.draft.program_outcomes='Проектировать решение целиком'`);
+  card=js('decisionSummary(latest())');
+  assert.match(card.textContent,/Проектировать решение целиком/);
+  assert.match(card.textContent,/Обосновывать выводы/);
+});
+
+test('fact questions do not claim that a nonexistent choice can be saved',()=>{
+  const js=screen();js('S.runs.run.input_card.questions[0].options=[]');
+  const control=js('answerControls(latest(),questionsOf(latest())[0])');
+  assert.match(control.textContent,/напишите их в чате/);
+  assert.doesNotMatch(control.textContent,/Сохранение варианта|Сохранить ответ/);
+});
+
+test('importance stays with its source question after optional context is omitted',()=>{
+  const js=screen();js(`S.runs.run.input_attempts=[{questions:[
+    {key:'programme',question:'Результаты программы?',blocking:true},
+    {key:'source',question:'Откуда берём интервью?',blocking:false}]}];
+    S.runs.run.input_card.questions=[{key:'source',question:'Откуда берём интервью?',options:[]}]`);
+  assert.equal(js('questionsOf(latest())[0].important'),false);
+});
+
+test('legacy optional programme question is not asked again or renumbered',()=>{
+  const js=screen();js(`S.runs.run.input_card.questions=[
+    {key:'program.outcomes',question:'Результаты всей программы?',depends_on:[],options:[],blocking:false},
+    {key:'audience',question:'С чего начнём?',options:['С примера','С практики'],blocking:false}]`);
+  assert.deepEqual(Array.from(js('unansweredQuestions(latest())'),q=>q.number),[2]);
+  assert.equal(js('questionsOf(latest()).length'),2);
+  js(`S.runs.run.input_card.questions[0].blocking=true`);
+  assert.deepEqual(Array.from(js('unansweredQuestions(latest())'),q=>q.number),[1,2]);
 });

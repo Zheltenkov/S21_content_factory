@@ -5,10 +5,10 @@
   <title>Подготовка проекта · Школа 21</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="static/css/fonts.css">
-  <link rel="stylesheet" href="static/chat.css?v=20261210-metodolog-08">
-  <script src="static/chat-review.js?v=20261210-metodolog-08" defer></script>
-  <script src="static/content.js?v=20261210-metodolog-08" defer></script>
-  <script src="static/chat.js?v=20261210-metodolog-08" defer></script>
+  <link rel="stylesheet" href="static/chat.css?v=20261211-metodolog-11">
+  <script src="static/chat-review.js?v=20261211-metodolog-11" defer></script>
+  <script src="static/content.js?v=20261211-metodolog-11" defer></script>
+  <script src="static/chat.js?v=20261211-metodolog-11" defer></script>
 </head>
 <body>
 <div class="app intake-mode" id="app">
@@ -131,9 +131,8 @@
       </header>
       <nav class="journey" aria-label="Путь подготовки проекта">
         <ol class="stepper" id="stepper" aria-label="Этапы подготовки"></ol>
-        <div class="journey-status">
-          <strong id="journeyGoal" class="journey-goal"></strong>
-          <span id="journeyStatus" role="status" aria-live="polite"></span>
+        <span id="journeyStatus" class="sr-only" role="status" aria-live="polite"></span>
+        <div class="journey-status" id="journeyDetails" hidden>
           <span id="journeyCount"></span>
           <button type="button" class="link-button" id="readyParts" hidden>Посмотреть готовые части</button>
         </div>
@@ -144,12 +143,9 @@
         <div class="notice conv-notice" id="convNotice" role="alert" hidden></div>
         <div class="ask-now" id="askNow" aria-live="polite" hidden></div>
         <form class="composer" id="composer">
-          <textarea id="composerText" rows="2" aria-label="Сообщение ассистенту" placeholder="Ответьте на вопрос или попросите изменить задание…"></textarea>
-          <div class="composer-row">
+          <textarea id="composerText" rows="1" aria-label="Сообщение ассистенту" placeholder="Ответьте на вопрос или попросите изменить задание…"></textarea>
             <span class="hint composer-hint">Enter — отправить · «дальше» — следующий этап</span>
-            <span class="grow"></span>
             <button type="submit" class="send" id="sendButton" aria-label="Отправить"><span data-icon="send"></span></button>
-          </div>
         </form>
         <p class="composer-note" id="composerNote">Ответы и просьбы становятся правками задания, замысел строится только по нему. Задание целиком — кнопка «Задание» вверху.</p>
       </div>
