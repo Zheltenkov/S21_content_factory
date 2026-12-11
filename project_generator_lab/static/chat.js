@@ -775,8 +775,6 @@ function startQuestionEdit(run, question) {
   if (run.id !== latest()?.id || !['input_review', 'review'].includes(run.status) || S.sending || Content.active()) return;
   S.questionEdit = {thread: S.thread.id, run: run.id, number: question.number, revision: S.thread.answer_revision};
   S.fieldEdit = null; // Inline field drafts are already persisted; keep one active decision on screen.
-  const snapshot = $('#projectSnapshot');
-  if (snapshot) snapshot.open = false;
   const box = $('#composerText');
   if (/^\s*Вопрос\s+\d+:\s*$/.test(box.value || '')) box.value = `Вопрос ${question.number}: `;
   render();
@@ -801,37 +799,39 @@ function savedDecisions(run) {
     rows.map((answer) => h('details', {class: 'decision-row'},
       h('summary', {}, h('span', {text: answer.question}),
       h('span', {class: `tag ${answer.state === 'unknown' ? 'warn' : answer.status === 'pending' ? 'info' : 'ok'}`,
-        text: answer.state === 'unknown' ? 'Неизвестно · условие открыто' : answer.status === 'pending' ? 'Ждёт применения' : 'Сохранено'}),
-      h('span', {class: 'decision-preview', text: answer.answer || 'Условие пока неизвестно.'})),
+        text: answer.state === 'unknown' ? 'Неизвестно · условие открыто' : answer.status === 'pending' ? 'Ждёт применения' : 'Сохранено'})),
       h('p', {text: answer.answer || 'Условие пока неизвестно.'}), decisionEditButton(run, answer))));
 }
+// Long source fields stay folded, with their exact text and the existing field editor available on demand.
+function briefSection(run, key, title, hint, fields, editable) {
+  const stateKey = `brief-${key}-${run.id}`;
+  const open = isOpen(stateKey, false) || fields.some((field) => S.fieldEdit === `card:${field}`);
+  return h('section', {class: 'brief-section'},
+    h('button', {type: 'button', class: 'brief-section-head', 'aria-expanded': String(open), onClick: () => toggle(stateKey, open)},
+      h('span', {text: title}), hint ? h('span', {class: 'hint', text: hint}) : null, icon('chevron')),
+    open ? h('div', {class: 'brief-section-body'}, fields.map((field) => editable ? fieldNode(field, 'card')
+      : staticField(field === 'outcomes' ? 'Образовательные результаты' : field, run.request.brief[field], isEmpty(run.request.brief[field])))) : null);
+}
 function decisionSummary(run) {
-  const card = run.input_card, consequential = card.claims.filter((claim) => ['unknown', 'conflict', 'proposal'].includes(claim.kind));
-  const received = new Map([...(run.request.resolved_questions || []), ...skippedAnswers(run),
-    ...S.thread.messages.filter((m) => m.run_id === run.id && m.status !== 'rejected').flatMap((m) => m.answers || [])]
-    .map((answer) => [answer.question, answer.state]));
-  const unknown = [...received.values()].filter((state) => state === 'unknown').length;
-  const waiting = unansweredQuestions(run).length;
-  const editable = run.id === latest().id && Boolean(S.thread.fields);
-  const mainFields = ['outcomes', 'audience', 'start_level', 'start_skills', 'hours', 'tools', 'constraints'];
-  const extras = editable ? Object.keys(S.thread.fields).filter((key) => !mainFields.includes(key)
-    && (key !== 'curriculum_policy' || run.request.curriculum)) : [];
-  const filled = extras.filter((key) => (!isEmpty(S.thread.draft[key]) && S.thread.draft[key] !== false) || S.fieldEdit === `card:${key}`);
-  const empty = extras.filter((key) => !filled.includes(key));
-  return h('div', {class: 'decision-summary'},
-    h('h3', {text: 'Решения перед подготовкой проекта'}),
-    editable ? h('p', {class: 'hint', text: 'Проверьте данные. Карандаш рядом с полем — изменить прямо здесь. Сохранённые правки учтём при следующей подготовке.'}) : null,
-    editable ? h('div', {class: 'decision-fields'}, mainFields.filter((key) => key in S.thread.fields).map((key) => fieldNode(key, 'card')))
-      : h('ol', {class: 'decision-outcomes'}, outcomesOf(run.request.brief.outcomes).map((text) => h('li', {text}))),
-    editable ? collapsible(`brief-extra-${run.id}`, 'Остальные входные данные', null, false,
-      () => [...filled.map((key) => fieldNode(key, 'card')),
-        empty.length ? collapsible(`brief-empty-${run.id}`, 'Добавить недостающие сведения', String(empty.length), false,
-          () => empty.map((key) => fieldNode(key, 'card'))) : null]) : null,
-    briefChangeNotice(run),
-    h('p', {class: 'hint', text: `${waiting} ${plural(waiting, 'вопрос', 'вопроса', 'вопросов')} без ответа · ${consequential.length} предложений и условий в исходном разборе${unknown ? ` · неизвестных уточнений: ${unknown}` : ''}`}),
-    consequential.slice(0, 3).map((claim) => h('div', {class: 'claim'}, kindTag(claim.kind), h('span', {text: expandOutcomes(run, claim.text)}))),
-    consequential.length > 3 ? h('p', {class: 'hint', text: `Ещё ${consequential.length - 3} — в полном разборе ниже.`}) : null,
-    savedDecisions(run));
+  // Only the current working brief is editable. Model interpretations never replace these values.
+  if (run.id !== latest().id) return null;
+  const editable = Boolean(S.thread.fields), brief = editable ? S.thread.draft : run.request.brief;
+  const keys = editable ? Object.keys(S.thread.fields) : Object.keys(brief);
+  const mainFields = ['title', 'format', 'hours', 'tasks_count', 'audience', 'start_level', 'start_skills', 'tools', 'constraints'];
+  const present = (key) => (!isEmpty(brief[key]) && brief[key] !== false) || S.fieldEdit === `card:${key}`;
+  const main = mainFields.filter((key) => keys.includes(key) && present(key));
+  const extras = keys.filter((key) => ![...mainFields, 'outcomes', 'description'].includes(key)
+    && (key !== 'curriculum_policy' || run.request.curriculum) && present(key));
+  const missing = keys.filter((key) => !['outcomes', 'description', 'curriculum_policy'].includes(key) && !present(key));
+  return h('section', {class: 'decision-summary working-brief', id: 'workingBrief', tabindex: '-1', 'aria-label': 'Данные проекта'},
+    h('h3', {text: 'Данные проекта'}),
+    h('p', {class: 'hint', text: 'Ваши формулировки и сохранённые правки. Поля можно изменить прямо здесь.'}),
+    h('div', {class: 'decision-fields'}, main.map((key) => editable ? fieldNode(key, 'card') : staticField(key, brief[key], false))),
+    briefSection(run, 'outcomes', 'Образовательные результаты', String(outcomesOf(brief.outcomes).length), ['outcomes'], editable),
+    keys.includes('description') ? briefSection(run, 'description', 'Описание проекта', null, ['description'], editable) : null,
+    extras.length ? briefSection(run, 'extra', 'Остальные входные данные', String(extras.length), extras, editable) : null,
+    editable && missing.length ? briefSection(run, 'empty', 'Добавить недостающие сведения', String(missing.length), missing, true) : null,
+    briefChangeNotice(run), savedDecisions(run));
 }
 function askNowBlock(run) {
   const waiting = unansweredQuestions(run);
@@ -889,10 +889,12 @@ function cardMessage(run, v) {
   const card = run.input_card;
   const questions = questionsOf(run).filter((q) => q.stage === 'входы');
   const current = run.id === latest().id;
+  const decisions = card.claims.filter((claim) => ['proposal', 'unknown', 'conflict'].includes(claim.kind));
   return assistant(`разбор входов · версия ${v}`,
     decisionSummary(run),
-    collapsible(`claims-${run.id}`, 'Как я понял входные данные', `${card.claims.length} ${plural(card.claims.length, 'утверждение', 'утверждения', 'утверждений')}`, false, () => [
-      h('p', {class: 'prose', text: expandOutcomes(run, card.summary)}),
+    decisions.length ? collapsible(`decisions-${run.id}`, 'Предложения и открытые условия', String(decisions.length), false,
+      () => decisions.map((claim) => h('div', {class: 'card-row claim'}, kindTag(claim.kind), h('span', {text: expandOutcomes(run, claim.text)})))) : null,
+    collapsible(`claims-${run.id}`, 'Основания разбора', `${card.claims.length} ${plural(card.claims.length, 'утверждение', 'утверждения', 'утверждений')}`, false, () => [
       ...Object.entries(AREAS).map(([area, label]) => {
         const claims = card.claims.filter((c) => c.area === area);
         return h('div', {class: 'card-row area'}, h('div', {class: 'area-name', text: label}),
@@ -1077,7 +1079,9 @@ function programMapMessage(m) {
   const claims = card ? card.claims.filter((c) => c.area === 'program') : [];
   const placed = new Map(((card && card.block_goals) || []).map((g) => [g.number, g]));
   const goals = m.block_goal_items || [];
-  return assistant('место в учебном плане',
+  return h('details', {class: 'program-context', open: isOpen(`program-map-${run.id}`, false),
+    onToggle: (event) => S.open.set(`program-map-${run.id}`, event.target.open)},
+    h('summary', {text: `Место в учебном плане · ${m.position} из ${m.total}`}), assistant('место в учебном плане',
     h('p', {class: 'prose', text: where}),
     h('div', {class: 'card'},
       h('div', {class: 'card-head'}, h('span', {class: 'title', text: m.block}), m.block_hours ? h('span', {class: 'hint', text: `${num(m.block_hours)} ч в блоке`}) : null),
@@ -1096,7 +1100,7 @@ function programMapMessage(m) {
       card && (card.doubtful_skills || []).length ? h('div', {class: 'card-row finding'}, h('span', {class: 'section-label', text: 'Похоже на ошибку в УП — навыки не по теме'}),
         card.doubtful_skills.map((d) => h('div', {class: 'claim'}, h('span', {class: 'tag warn', text: d.skill}), h('span', {text: d.why}))),
         run.id === latest().id ? h('div', {class: 'actions'}, h('button', {type: 'button', class: 'reply', text: 'Ответить', onClick: () => addToComposer('Навыки из УП: ')})) : null) : null,
-      h('div', {class: 'legend', text: 'Проекты, часы, ОР, навыки и инструменты собраны кодом из учебного плана; выводы о пути участника — ИИ, проверьте. Порядок плана — не доказательство, что навык освоен.'})));
+      h('div', {class: 'legend', text: 'Проекты, часы, ОР, навыки и инструменты собраны кодом из учебного плана; выводы о пути участника — ИИ, проверьте. Порядок плана — не доказательство, что навык освоен.'}))));
 }
 function prefill(text) { addToComposer(text); }
 function askForEdits(hint) {
@@ -1114,19 +1118,18 @@ function nextStepMessage(run, step) {
     chips.push(chip('Согласовать и подготовить первое задание', () => approveAndSample(run), 'primary'));
     chips.push(chip('Только согласовать', () => advance('approve', 'Только согласовать')));
   } else if (step.action) chips.push(chip(step.button, () => advance(step.action, step.button), 'primary'));
-  // The other path at the inputs stage: tell what to change; the assistant turns it into edits of the brief.
-  if (step.edit_hint) chips.push(chip('Изменить или дополнить требования', () => askForEdits(step.edit_hint)));
+  // Direct edits return to the same source card instead of asking the model to rewrite existing inputs.
+  if (step.edit_hint) chips.push(chip('Изменить данные проекта', focusWorkingBrief));
   if (run.concept && run.status === 'review') chips.push(chip('Изменить задание…', () => prefill('Задание ')));
   if (run.concept && ['review', 'approved'].includes(run.status)) {
     const label = run.freshness ? 'Проверить актуальность ещё раз' : 'Проверить актуальность в интернете';
     chips.push(chip(label, () => checkFreshness(label)));
   }
   if (run.concept) chips.push(h('a', {class: 'chip-action ghost', href: `api/runs/${run.id}/export/md`, text: 'Скачать замысел'}));
-  const checks = step.checks || [];
+  const instruction = run.status === 'input_review' && step.action === 'confirm_inputs'
+    ? 'Проверьте данные проекта и подготовьте замысел. Вопросы без ответа останутся открытыми условиями.' : step.text;
   return assistant('что дальше',
-    h('p', {class: 'prose'}, h('b', {text: `${step.title}. `}), step.text),
-    checks.length ? h('div', {class: 'stack tight'}, h('span', {class: 'section-label', text: 'Что проверить в первую очередь'}),
-      checks.map((c) => h('div', {class: 'claim'}, kindTag(c.kind), h('span', {text: `${c.area}: ${expandOutcomes(run, c.text)}`})))) : null,
+    h('p', {class: 'prose'}, h('b', {text: `${step.title}. `}), instruction),
     chips.length ? h('div', {class: 'suggestions', role: 'group', 'aria-label': 'Что можно сделать дальше'}, chips) : null,
     h('small', {class: 'route', text: step.route}));
 }
@@ -1301,25 +1304,23 @@ function journeyState(run, content, checked = false) {
   if (['failed', 'interrupted'].includes(run.status)) status = 'Подготовка остановлена. Готовые этапы сохранены; продолжить можно в чате.';
   return {steps, current, status, count: plan.length ? `Подготовлено ${new Set(tasks.map((task) => task.number)).size} из ${plan.length} заданий по замыслу` : ''};
 }
+function focusWorkingBrief() {
+  const card = document.getElementById('workingBrief');
+  if (card) {
+    // One authoritative card in the dialogue; the shortcut never paraphrases its fields.
+    card.scrollIntoView({block: 'start'}); card.focus({preventScroll: true});
+  } else {
+    S.tab = 'fields'; renderPanel();
+    if (!$('#app').classList.contains('panel-open')) toggleDrawer('panel');
+  }
+}
 function projectSnapshot(run) {
-  const brief = S.thread.draft || run.request.brief, changed = Boolean(S.thread.draft_changes?.length);
-  // Old concepts remain visible in history, but must not masquerade as a design updated from the new inputs.
-  const concept = changed ? null : run.concept;
-  const actions = concept?.tasks?.filter((task) => !task.optional).map((task, i) => `${i + 1}. ${task.action || task.title}`).join('\n');
-  const rows = [['Чему научится участник', outcomesOf(brief.outcomes).map((text) => `• ${text}`).join('\n') || 'Образовательные результаты ещё не заданы.'],
-    ['Что будет делать', actions || (changed && run.concept ? 'Обновим действия при подготовке новой версии замысла.' : 'Действия появятся после подготовки замысла.')],
-    ['Что сдаст в итоге', brief.student_result || concept?.student_result || 'Итоговый результат ещё не указан.']];
   const decisions = decisionRecords(run), unknown = decisions.filter((answer) => answer.state === 'unknown').length;
   const applied = decisions.filter((answer) => answer.status === 'applied' && answer.state !== 'unknown').length;
   const pending = decisions.filter((answer) => answer.status === 'pending').length;
-  return [h('summary', {}, h('strong', {text: 'Какой проект собираем'}),
-    h('span', {class: 'hint', text: `Сохранено уточнений: ${applied}${unknown ? ` · открытых условий: ${unknown}` : ''}${pending ? ` · ждут решения: ${pending}` : ''}`})),
-  h('div', {class: 'project-snapshot-body'},
-    h('p', {class: 'hint', text: 'Карточка собрана из сохранённых входов и решений. Выбор без сохранения сюда не попадает.'}),
-    h('dl', {class: 'live-project'}, rows.map(([label, text]) => h('div', {}, h('dt', {text: label}), h('dd', {text})))),
-    changed ? h('p', {class: 'hint', text: run.concept ? 'Входы изменились. Готовый замысел обновится после явного запуска новой версии.'
-      : 'Сохранённые решения учтём при подготовке замысла.'}) : null,
-    savedDecisions(run))];
+  return [h('button', {type: 'button', class: 'brief-shortcut', onClick: focusWorkingBrief}, icon('pencil'),
+    h('span', {text: 'Данные проекта'})),
+    h('span', {class: 'hint', text: `Сохранено уточнений: ${applied}${unknown ? ` · открытых условий: ${unknown}` : ''}${pending ? ` · ждут решения: ${pending}` : ''}`})];
 }
 function renderHeader(run) {
   $('#convTitle').textContent = S.thread.draft.title;
@@ -1333,8 +1334,6 @@ function renderHeader(run) {
   $('#readyParts').hidden = !(S.content?.id === run.id && S.content?.tasks?.length);
   $('#journeyDetails').hidden = !journey.count && $('#readyParts').hidden;
   $('#projectSnapshot').replaceChildren(...projectSnapshot(run));
-  // One reading focus: a large preview and a large question must not consume the viewport together.
-  $('#projectSnapshot').ontoggle = () => { if (latest()?.id === run.id) renderAskNow(run); };
 }
 function render(toBottom = false) {
   const run = latest();
@@ -1352,10 +1351,8 @@ function renderAskNow(run) {
   if (!place) return;
   // В чате контента свои вопросы к тексту; вопросы разбора входов туда не относятся.
   const question = Content.active() ? null : askNowBlock(run);
-  const previewing = Boolean($('#projectSnapshot')?.open);
-  const node = question && (S.fieldEdit || previewing) ? h('details', {class: 'question-during-edit', onToggle: () => {
-    if (node.open && previewing) $('#projectSnapshot').open = false;
-  }}, h('summary', {text: S.fieldEdit ? 'Вопросы свёрнуты, пока вы редактируете поле' : 'Вернуться к вопросам проекта'}), question) : question;
+  const node = question && S.fieldEdit ? h('details', {class: 'question-during-edit'},
+    h('summary', {text: 'Вопросы свёрнуты, пока вы редактируете поле'}), question) : question;
   place.hidden = !node;
   place.replaceChildren(...(node ? [node] : []));
   const box = $('#composerText');

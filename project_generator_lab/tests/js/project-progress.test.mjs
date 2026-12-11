@@ -24,15 +24,16 @@ test('live card uses only saved inputs and decisions, and does not call a model'
   const q=js('questionsOf(latest())[0]');
   js('keepAnswerDraft')(js('answerDraftKey')(js('latest()'),q),{mode:'2',text:''});
   let text=textOf(js('projectSnapshot(latest())'));
-  assert.match(text,/Обосновывать выводы/);assert.match(text,/Отчёт с выводами/);
+  assert.match(text,/Данные проекта/);assert.doesNotMatch(text,/Обосновывать выводы|Отчёт с выводами/);
   assert.doesNotMatch(text,/Участник проводит сам/);
   saveAnswer(js);
   text=textOf(js('projectSnapshot(latest())'));
-  assert.match(text,/Сохранено уточнений: 1/);assert.match(text,/Учебные интервью/);
+  assert.match(text,/Сохранено уточнений: 1/);assert.doesNotMatch(text,/Учебные интервью/);
   js(`S.thread.draft.outcomes='Проверять выводы на данных';S.thread.draft_changes=['outcomes'];
     S.runs.run.concept={student_result:'Старый результат',tasks:[{action:'Старое действие'}]}`);
-  text=textOf(js('projectSnapshot(latest())'));
-  assert.match(text,/Проверять выводы на данных/);assert.match(text,/новой версии/);
+  js(`S.open.set('brief-outcomes-run',true)`);
+  text=js('decisionSummary(latest())').textContent;
+  assert.match(text,/Проверять выводы на данных/);assert.match(text,/Правки сохранены/);
   assert.doesNotMatch(text,/Старое действие|Старый результат/);
 });
 
@@ -110,13 +111,11 @@ test('compact progress follows real work without a goal headline',()=>{
   assert.equal('goal' in state(run,content),false);
 });
 
-test('preview and questions share reading space without clearing answer drafts',()=>{
+test('brief shortcut is not a second preview and does not hide current questions',()=>{
   const js=screen();
   js(`$('#projectSnapshot').open=true;renderAskNow(latest())`);
-  const folded=js('$("#askNow")').children[0];assert.equal(folded.tagName,'DETAILS');
-  assert.match(folded.textContent,/Вернуться к вопросам проекта/);
-  folded.open=true;folded.listeners.toggle[0]();
-  assert.equal(js('$("#projectSnapshot").open'),false);
+  const question=js('$("#askNow")').children[0];assert.equal(question.tagName,'DIV');
+  assert.match(question.textContent,/Откуда берём интервью/);
 });
 
 test('free-form reply does not repopulate the composer with an obsolete question while sending',()=>{
@@ -153,7 +152,8 @@ test('empty programme fields are optional and never replace project outcomes',()
   js(`S.thread.fields.program_outcomes='ОР программы';S.thread.fields.customer_requirements='Требования заказчика';
     S.thread.draft.program_outcomes='';S.thread.draft.customer_requirements='';S.open.set('brief-extra-run',true)`);
   let card=js('decisionSummary(latest())');
-  assert.match(card.textContent,/Обосновывать выводы/);
+  card.byTag('button').find(b=>b.textContent.startsWith('Образовательные результаты')).listeners.click[0]();
+  assert.match(js('decisionSummary(latest())').textContent,/Обосновывать выводы/);
   assert.doesNotMatch(card.textContent,/Результаты всей программы|Требования заказчика/);
   js(`S.open.set('brief-empty-run',true)`);card=js('decisionSummary(latest())');
   assert.match(card.textContent,/Результаты всей программы \(не этого проекта\)/);

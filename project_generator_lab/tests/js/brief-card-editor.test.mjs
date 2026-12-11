@@ -20,16 +20,18 @@ const btn = (node, text) => node.byTag('button').find(b => b.textContent === tex
 function type(node, text) { const el=node.byTag('textarea')[0]; el.value=text; el.listeners.input[0](); }
 const submit = node => node.byTag('form')[0].listeners.submit[0]({preventDefault(){}});
 
-test('card has inline fields and frozen historical summary stays read only', () => {
+test('one current card edits source fields, folds outcomes and does not repeat historical inputs', () => {
   const {js}=screen();
   const card=js('decisionSummary(S.runs["run-a"])');
-  assert.equal(card.byTag('button').filter(b=>b.getAttribute('aria-label')?.endsWith('в карточке')).length,3);
+  assert.equal(card.byTag('button').filter(b=>b.getAttribute('aria-label')?.endsWith('в карточке')).length,2);
+  const outcomes = card.byTag('button').find(b=>b.textContent.startsWith('Образовательные результаты'));
+  assert.equal(outcomes.getAttribute('aria-expanded'),'false');
+  outcomes.listeners.click[0]();
   js(`S.thread.draft.outcomes='Новая формулировка'`);
   assert.match(js('decisionSummary(S.runs["run-a"])').textContent,/Новая формулировка/);
   js(`S.thread.runs.push('run-b'); S.runs['run-b']={id:'run-b'}`);
   const historical=js('decisionSummary(S.runs["run-a"])');
-  assert.equal(historical.byTag('button').length,0);
-  assert.match(historical.textContent,/Объяснять выбор/);
+  assert.equal(historical,null);
 });
 
 test('inline draft survives closing, rerender and project switching', () => {
@@ -86,10 +88,10 @@ test('opening an editor in additional inputs keeps the section expanded after re
   const {js}=screen();
   js(`S.thread.fields.student_result='Итоговая сдача';S.thread.draft.student_result='Отчёт'`);
   let node=js('decisionSummary(S.runs["run-a"])');
-  btn(node,'Остальные входные данные').listeners.click[0]();
+  node.byTag('button').find(b=>b.textContent.startsWith('Остальные входные данные')).listeners.click[0]();
   node=js('decisionSummary(S.runs["run-a"])');
   node.byTag('button').find(b=>b.getAttribute('aria-label')==='Изменить: Итоговая сдача в карточке').listeners.click[0]();
   node=js('decisionSummary(S.runs["run-a"])');
-  assert.equal(btn(node,'Остальные входные данные').getAttribute('aria-expanded'),'true');
+  assert.equal(node.byTag('button').find(b=>b.textContent.startsWith('Остальные входные данные')).getAttribute('aria-expanded'),'true');
   assert.equal(node.byTag('form').length,1);assert.equal(node.byTag('textarea')[0].value,'Отчёт');
 });

@@ -19,20 +19,25 @@ const click = async (node) => node.listeners.click[0]();
 test('compact summary counts unknown saved answers and does not call them confirmed conditions', () => {
   const js=setup();
   js(`S.thread.messages=[{run_id:'run-a',status:'applied',patches:[],answers:[{question:'Источник?',answer:'Пока неизвестно',state:'unknown'}]}]`);
-  assert.match(js('decisionSummary')(run(js)).textContent, /неизвестных уточнений: 1/);
+  assert.match(js('projectSnapshot')(run(js)).map(n=>n.textContent).join(''), /открытых условий: 1/);
   js(`S.thread.messages.push({run_id:'run-a',status:'applied',patches:[],answers:[{question:'Источник?',answer:'Приложенный CSV',state:'answered'}]})`);
-  assert.doesNotMatch(js('decisionSummary')(run(js)).textContent, /неизвестных уточнений: 1/);
+  assert.doesNotMatch(js('projectSnapshot')(run(js)).map(n=>n.textContent).join(''), /открытых условий: 1/);
 });
 
 test('compact card preserves exact outcomes while full claims start collapsed', () => {
   const js=setup();
-  const node=js('cardMessage')(run(js),1);
+  let node=js('cardMessage')(run(js),1);
+  assert.doesNotMatch(node.textContent,/Сравнивать SQL-запросы|Объяснять выбор индекса/);
+  node.byTag('button').find(n=>n.textContent.startsWith('Образовательные результаты')).listeners.click[0]();
+  node=js('cardMessage')(run(js),1);
+  node.byTag('button').find(n=>n.textContent.startsWith('Предложения и открытые условия')).listeners.click[0]();
+  node=js('cardMessage')(run(js),1);
   assert.match(node.textContent,/Сравнивать SQL-запросы/);
   assert.match(node.textContent,/Объяснять выбор индекса/);
   assert.match(node.textContent,/Среда неизвестна/);
   assert.doesNotMatch(node.textContent,/Служебная интерпретация ОР/);
   assert.doesNotMatch(node.textContent,/Полная техническая интерпретация/);
-  assert.equal(node.byTag('button').find((n)=>n.textContent.includes('Как я понял')).getAttribute('aria-expanded'),'false');
+  assert.equal(node.byTag('button').find((n)=>n.textContent.includes('Основания разбора')).getAttribute('aria-expanded'),'false');
 });
 
 test('choice has no default, persists per exact question and project, and does not submit', () => {
@@ -140,4 +145,47 @@ test('answer uses render-time revision and retries remain bound until explicit r
   await click(node.byTag('button').find((b)=>b.textContent==='Сохранить ответ'));
   assert.equal(js('calls[2].revision'),'s'.repeat(64));
   assert.notEqual(js('calls[1].request_id'),js('calls[2].request_id'));
+});
+
+
+test('25 outcomes stay compact and the editor preserves every original character', () => {
+  const js=setup();
+  js(`globalThis.crypto={randomUUID:()=> 'test-request'};`);
+  const original=Array.from({length:25},(_,i)=>`${i+1}.  Проверяет «артефакт_${i}» по SQL; не подменяет факт предположением.  `).join('\n');
+  const fields={outcomes:'Образовательные результаты',description:'Описание проекта',tools:'Инструменты'};
+  js(`S.thread.fields=${JSON.stringify(fields)};S.thread.draft={outcomes:${JSON.stringify(original)},description:${JSON.stringify('  Текст методолога.\nКейс и условия без пересказа.  ')},tools:'Python, SQLite'}; S.thread.draft_changes=[];`);
+  js(`post=()=>{throw new Error('Rendering must not call a model or mutate the brief')}`);
+  let node=js('decisionSummary')(run(js));
+  assert.doesNotMatch(node.textContent,/артефакт_|Кейс и условия/);
+  let button=node.byTag('button').find(n=>n.textContent.startsWith('Образовательные результаты'));
+  assert.match(button.textContent,/25/);assert.equal(button.getAttribute('aria-expanded'),'false');
+  button.listeners.click[0]();node=js('decisionSummary')(run(js));
+  assert.match(node.textContent,/артефакт_24/);
+  node.byTag('button').find(n=>n.getAttribute('aria-label')==='Изменить: Образовательные результаты в карточке').listeners.click[0]();
+  node=js('decisionSummary')(run(js));assert.equal(node.byTag('textarea')[0].value,original);
+  assert.equal(js('S.thread.draft.outcomes'),original);
+  assert.doesNotMatch(node.textContent,/Служебная интерпретация ОР/);
+});
+
+test('historical interpretations do not create another source card or repeat its outcomes', () => {
+  const js=setup();js(`S.thread.runs.push('run-b');S.runs['run-b']={id:'run-b'};`);
+  const node=js('cardMessage')(run(js),1);
+  assert.equal(node.byClass('working-brief').length,0);
+  assert.doesNotMatch(node.textContent,/Сравнивать SQL-запросы|Объяснять выбор индекса|Полная техническая интерпретация/);
+});
+
+test('model proposals appear separately and only when requested, never as saved source text', () => {
+  const js=setup();
+  js(`S.runs['run-a'].input_card.claims.push({area:'outcomes',kind:'proposal',text:'Поменять цель по предложению ИИ'});`);
+  const before=JSON.stringify(js('S.thread.draft'));
+  assert.doesNotMatch(js('decisionSummary')(run(js)).textContent,/Поменять цель|Среда неизвестна/);
+  let node=js('cardMessage')(run(js),1);
+  node.byTag('button').find(n=>n.textContent.startsWith('Предложения и открытые условия')).listeners.click[0]();
+  node=js('cardMessage')(run(js),1);
+  assert.equal(node.textContent.split('Поменять цель по предложению ИИ').length-1,1);
+  assert.equal(JSON.stringify(js('S.thread.draft')),before);
+  const step={action:'confirm_inputs',button:'Подготовить замысел',title:'Входы разобраны',text:'Старое повторение',route:'Входы → замысел',checks:[{kind:'proposal',area:'ОР',text:'Поменять цель по предложению ИИ'}]};
+  js(`S.runs['run-a'].status='input_review'`);
+  const next=js('nextStepMessage')(run(js),step);
+  assert.doesNotMatch(next.textContent,/Поменять цель|Старое повторение/);
 });
