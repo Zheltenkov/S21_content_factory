@@ -28,7 +28,7 @@ test('old separate text is copied to the composer without overwriting text, send
   const node = js('answerControls')(run, question);
   assert.equal(node.byTag('textarea').length, 0);
   await node.byTag('button').find((b) => b.textContent === 'Перенести текст в чат').listeners.click[0]();
-  assert.equal(js("$('#composerText').value"), 'Уже написанное сообщение\nВопрос 2: Без сети, локальный CSV');
+  assert.equal(js("$('#composerText').value"), 'Уже написанное сообщение\nБез сети, локальный CSV');
   assert.equal(js('answerDraft')(key).text, 'Без сети, локальный CSV');
 });
 

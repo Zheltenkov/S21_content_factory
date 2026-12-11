@@ -132,9 +132,20 @@ class ThreadStart(Contract):
     run_id: UUID
 
 
+class QuestionContext(Contract):
+    """The question visible when a free-form message was written; never an inferred answer."""
+
+    run_id: UUID
+    number: int = Field(ge=1, le=200)
+    question: str = Field(min_length=1, max_length=12000)
+    key: str = Field(default="", max_length=120)
+    revision: str = Field(min_length=64, max_length=64)
+
+
 class MessageRequest(Contract):
     text: str = Field(min_length=1, max_length=4000)
     target_field: EditableField | None = None
+    question_context: QuestionContext | None = None
 
 
 class QuestionAnswerRequest(Contract):

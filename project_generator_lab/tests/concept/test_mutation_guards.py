@@ -345,6 +345,7 @@ def test_dialogue_payload_structure_is_what_the_prompt_describes():
     assert set(payload) == {
         "message",
         "target_field",
+        "visible_question",
         "draft",
         "fields",
         "questions",

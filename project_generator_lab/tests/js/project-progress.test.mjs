@@ -10,7 +10,7 @@ function screen() {
     S.runs={run:{id:'run',status:'input_review',request:{brief:{...S.thread.draft},resolved_questions:[]},
       input_card:{claims:[],questions:[{question:'Откуда берём интервью?',why:'Выбираем материал',options:['Ваши интервью','Учебные интервью','Участник проводит сам']},
         {question:'Кто проверяет выводы?',why:'Выбираем проверку',options:['Другой участник','Методолог','Обсуждаем вместе']}]}}};
-    $('#composerText').value='Вопрос 1: ';render=()=>{};`);
+    $('#composerText').value='Вопрос 1: ';$('#composerText').style={};render=()=>{};`);
   return js;
 }
 function saveAnswer(js, number=1, answer='Учебные интервью', state='answered',status='applied') {
@@ -63,7 +63,7 @@ test('successful correction collapses editor and advances only the automatic que
   const editor=js('askNowBlock(latest())');editor.byTag('input')[0].listeners.change[0]();
   await editor.byTag('button').find(b=>b.textContent==='Сохранить ответ').listeners.click[0]();
   assert.equal(js('S.questionEdit'),null);assert.equal(js('$("#composerText").value'),'');
-  assert.equal(js('askNowPrefill(latest(), "")'),'Вопрос 2: ');
+  assert.equal(js('questionContext(latest(),unansweredQuestions(latest())[0]).number'),2);
   assert.doesNotMatch(js('askNowBlock(latest())').textContent,/Меняем сохранённый ответ/);
 });
 
@@ -83,7 +83,7 @@ test('leaving answer correction clears only its automatic question number',()=>{
   js('startQuestionEdit(latest(),questionsOf(latest())[0])');
   let node=js('askNowBlock(latest())');
   node.byTag('button').find(b=>b.textContent==='Вернуться к вопросам').listeners.click[0]();
-  assert.equal(js('$("#composerText").value'),'');assert.equal(js('askNowPrefill(latest(), "")'),'Вопрос 2: ');
+  assert.equal(js('$("#composerText").value'),'');assert.equal(js('questionContext(latest(),unansweredQuestions(latest())[0]).number'),2);
   js(`startQuestionEdit(latest(),questionsOf(latest())[0]);$('#composerText').value='Моё дополнительное условие'`);
   node=js('askNowBlock(latest())');node.byTag('button').find(b=>b.textContent==='Вернуться к вопросам').listeners.click[0]();
   assert.equal(js('$("#composerText").value'),'Моё дополнительное условие');
@@ -124,7 +124,7 @@ test('free-form reply does not repopulate the composer with an obsolete question
   assert.equal(js('$("#composerText").value'),'');
   saveAnswer(js,1,'Python знаком, CSV пока нет','answered','pending');
   js('S.sending=false;renderAskNow(latest())');
-  assert.equal(js('$("#composerText").value'),'Вопрос 2: ');
+  assert.equal(js('$("#composerText").value'),'');
   js(`$('#composerText').value='Мой начатый ответ';renderAskNow(latest())`);
   assert.equal(js('$("#composerText").value'),'Мой начатый ответ');
 });
@@ -166,7 +166,8 @@ test('empty programme fields are optional and never replace project outcomes',()
 test('fact questions do not claim that a nonexistent choice can be saved',()=>{
   const js=screen();js('S.runs.run.input_card.questions[0].options=[]');
   const control=js('answerControls(latest(),questionsOf(latest())[0])');
-  assert.match(control.textContent,/напишите их в чате/);
+  assert.match(control.textContent,/Готовлю варианты ответа/);
+  assert.match(control.textContent,/нижнем поле чата/);
   assert.doesNotMatch(control.textContent,/Сохранение варианта|Сохранить ответ/);
 });
 

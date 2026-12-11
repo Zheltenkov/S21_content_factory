@@ -34,8 +34,8 @@ def test_invalid_choices_are_visible_advice_not_an_answer(options):
     assert findings and all(f.severity == "warning" for f in findings)
 
 
-def test_exact_external_fact_and_legacy_question_keep_free_input():
-    assert not choice_issues([question(depends_on=["software"]), question()])
+def test_external_fact_and_legacy_question_need_conditional_choices():
+    assert len(choice_issues([question(depends_on=["software"]), question()])) == 2
 
 
 @pytest.mark.parametrize("fixed", [True, False])

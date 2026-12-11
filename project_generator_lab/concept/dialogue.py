@@ -22,10 +22,13 @@ from .collaboration import Resolution, basis
 from .input_semantics import input_semantics, program_map, program_position
 from .models import Brief, Run
 from .patches import apply_patches, build_patches, checked_exclusions, expire_stale, supersede
+from .question_choices import complete_choices
+from .question_context import current_question
 from .route import agree, changed_fields, next_step, perform, proceed, start_version
 from .thread import (
     FIELDS,
     AdvanceRequest,
+    Answered,
     DecisionRequest,
     FieldEdit,
     Message,
@@ -33,6 +36,7 @@ from .thread import (
     Proposal,
     ProposedChange,
     QuestionAnswerRequest,
+    QuestionContext,
     Thread,
     ThreadStart,
     api,
@@ -99,6 +103,7 @@ def dialogue_payload(thread: Thread, latest: Run, request: MessageRequest) -> di
     return {
         "message": request.text,
         "target_field": request.target_field,
+        "visible_question": request.question_context.model_dump(mode="json") if request.question_context else None,
         "draft": thread.draft.for_concept(),
         "fields": {key: {"label": label, "meaning": meanings.get(key, "")} for key, label in FIELDS.items()},
         "questions": unanswered(thread, latest),
@@ -158,11 +163,20 @@ async def answer_question(thread_id: UUID, body: QuestionAnswerRequest) -> dict[
         return view(thread, run)
 
 
+@router.post("/api/threads/{thread_id}/question-choices")
+async def question_choices(thread_id: UUID, body: QuestionContext) -> dict[str, object]:
+    async with lock(str(thread_id)):
+        thread = load_thread(thread_id)
+        return (await complete_choices(thread, latest_run(thread), body)).model_dump()
+
+
 @router.post("/api/threads/{thread_id}/messages")
 async def post_message(thread_id: UUID, body: MessageRequest) -> dict[str, object]:
     async with lock(str(thread_id)):
         thread = load_thread(thread_id)
         latest = latest_run(thread)
+        if body.question_context:
+            current_question(thread, latest, body.question_context)
         if not api().model_configuration()[0]:
             raise HTTPException(503, "На сервере не настроено подключение к модели")
         # The methodologist's words are saved before the model call so a provider failure loses nothing.
@@ -185,6 +199,9 @@ async def post_message(thread_id: UUID, body: MessageRequest) -> dict[str, objec
             save_thread(thread)
             return view(thread, latest)
         proposal, kind_notes = by_kind(proposal)
+        # Bind only an actual answer. A navigation command or request for explanation stays a chat message.
+        if body.question_context and proposal.kind == "answer" and not proposal.answered and len(body.text) <= 600 and not ANSWER.search(body.text):
+            proposal.answered = [Answered(number=body.question_context.number, answer=body.text)]
         extra, spent = await second_look(thread, latest, body.text, proposal)
         waiting = next((p for m in reversed(thread.messages) if m.status == "pending" for p in m.patches if p.field == "notes"), None)
         changes, answer_notes = recorded_answers(thread.draft, latest, body.text, proposal.changes, [*proposal.answered, *extra], waiting)

@@ -228,7 +228,8 @@ def test_pending_legacy_card_can_continue_with_visible_warnings(api, monkeypatch
         run.input_card.claims[-1].kind = "unknown"
         run.input_card.claims[-1].evidence_ids = ["form.nonexistent"]
     elif defect == "critical_question":
-        run.input_card.questions = [Question(question="Какая аудитория?", why="Нужно обсудить уровень", blocking=True)]
+        run.input_card.questions = [Question(question="Какая аудитория?", why="Нужно обсудить уровень", blocking=True,
+            options=["Начинающие участники", "Участники с опытом", "Смешанная группа"])]
     else:
         run.input_card.claims = [c for c in run.input_card.claims if c.area != "materials"]
     # Reproduce a persisted 0.2 card whose original diagnostics blocked the button.

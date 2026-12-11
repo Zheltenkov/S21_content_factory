@@ -669,6 +669,31 @@ function optionalProgramQuestion(run, question) {
 const answerDrafts = new Map();
 const answerSending = new Set();
 const answerErrors = new Map();
+const questionChoices = new Map();
+function questionContext(run, question) {
+  return {run_id: run.id, number: question.number, question: question.question,
+    key: question.key || '', revision: S.thread.answer_revision};
+}
+function missingChoices(run, question) {
+  const context = questionContext(run, question), threadId = S.thread.id;
+  const key = JSON.stringify([threadId, context]), state = questionChoices.get(key);
+  if (!state) {
+    questionChoices.set(key, {loading: true});
+    post(`api/threads/${encodeURIComponent(threadId)}/question-choices`, context).then((result) => {
+      if (!Array.isArray(result.options) || ![2, 3].includes(result.options.length)) throw new Error('Не удалось подготовить варианты.');
+      questionChoices.set(key, {options: result.options});
+    }).catch((error) => { questionChoices.set(key, {error: error.message}); }).finally(() => {
+      if (S.thread?.id === threadId && latest()?.id === run.id) renderAskNow(latest());
+    });
+  }
+  if (state?.options) return answerControls(run, {...question, options: state.options});
+  return h('div', {class: 'answer-controls'},
+    h('p', {class: 'hint', role: 'status', text: state?.error || 'Готовлю варианты ответа…'}),
+    state?.error ? h('button', {type: 'button', class: 'button small', text: 'Повторить', onClick: () => {
+      questionChoices.delete(key); renderAskNow(run);
+    }}) : null,
+    h('small', {class: 'hint', text: 'Можно написать ответ в нижнем поле чата или продолжить без ответа.'}));
+}
 function answerDraftKey(run, question) {
   return `question-answer.${JSON.stringify([S.thread.id, run.id, question.number, question.key || '', question.question])}`;
 }
@@ -682,6 +707,7 @@ function keepAnswerDraft(key, value) {
   } catch { return false; }
 }
 function answerControls(run, question) {
+  if (!question.options?.length) return missingChoices(run, question);
   const key = answerDraftKey(run, question), saved = answerDraft(key);
   const originThreadId = S.thread.id, originRevision = S.thread.answer_revision;
   const options = (question.options || []).map((text, index) => ({text, id: String(index)}))
@@ -720,7 +746,7 @@ function answerControls(run, question) {
       }
       const box = $('#composerText'), prefix = `Вопрос ${question.number}:`;
       if (box.value.trim() === prefix) box.value = '';
-      addToComposer(`${prefix} ${state.text}`);
+      addToComposer(state.text);
       // Keep the original saved copy too: the composer itself is not persisted across a browser reload.
       recovery.hidden = true;
     }})) : null;
@@ -788,7 +814,7 @@ function startQuestionEdit(run, question) {
   S.questionEdit = {thread: S.thread.id, run: run.id, number: question.number, revision: S.thread.answer_revision};
   S.fieldEdit = null; // Inline field drafts are already persisted; keep one active decision on screen.
   const box = $('#composerText');
-  if (/^\s*Вопрос\s+\d+:\s*$/.test(box.value || '')) box.value = `Вопрос ${question.number}: `;
+  if (/^\s*Вопрос\s+\d+:\s*$/.test(box.value || '')) box.value = '';
   render();
 }
 function editingQuestion(run) {
@@ -868,14 +894,6 @@ function askNowBlock(run) {
     h('strong', {class: 'ask-now-text', text: expandOutcomes(run, q.question)}),
     q.why ? h('span', {class: 'hint', text: expandOutcomes(run, q.why)}) : null,
     answerControls(run, q));
-}
-/* Номер вопроса в сообщении — чтобы ответ не сопоставлялся догадкой: свободный ответ сервер
-   тоже разбирает, но привязывает его к вопросу сам и может ошибиться номером.
-   Начатое сообщение не трогаем: человек уже пишет своё. */
-function askNowPrefill(run, current) {
-  if (current.trim()) return null;
-  const q = editingQuestion(run) || unansweredQuestions(run)[0];
-  return q ? `Вопрос ${q.number}: ` : null;
 }
 function collapsible(key, title, hint, fallbackOpen, bodyNodes) {
   const open = isOpen(key, fallbackOpen);
@@ -1347,7 +1365,11 @@ function addToComposer(prefix) {
   const cursor = lineEnd < 0 ? box.value.length : lineEnd;
   box.focus(); box.setSelectionRange(cursor, cursor); autoGrow();
 }
-function replyTo(number) { addToComposer(`Вопрос ${number}: `); }
+function replyTo(number) {
+  const run = latest(), question = run && questionsOf(run).find((q) => q.number === number);
+  if (question) startQuestionEdit(run, question);
+  $('#composerText').focus();
+}
 function reviseTask(number, title) {
   // The verdict lands in concept_feedback, which the designer reads in the next version; the chat itself is not passed on.
   addToComposer(`Задание ${number} «${title}»: `);
@@ -1436,11 +1458,8 @@ function renderAskNow(run) {
   place.hidden = !node;
   place.replaceChildren(...(node ? [node] : []));
   const box = $('#composerText');
-  if (!node && /^\s*Вопрос\s+\d+:\s*$/.test(box?.value || '')) { box.value = ''; autoGrow(); }
-  // A free-form reply clears the composer before the request. Do not put the old question back while it is sent.
-  if (!node || S.sending) return;
-  const prefill = askNowPrefill(run, box.value);
-  if (prefill) { box.value = prefill; autoGrow(); }
+  // Remove only a legacy automatic marker. Human prose is never replaced while rendering a question.
+  if (/^\s*Вопрос\s+\d+\s*:?\s*$/.test(box?.value || '')) { box.value = ''; autoGrow(); }
 }
 function updateComposer() {
   const ready = !S.config || S.config.model_ready;
@@ -1459,12 +1478,15 @@ async function send(event) {
   const input = $('#composerText');
   const text = input.value.trim();
   if (!text || S.sending || !S.thread) return;
+  const run = latest(), question = !Content.active() && !S.fieldEdit && run &&
+    (editingQuestion(run) || unansweredQuestions(run)[0]);
+  const context = question && questionContext(run, question);
   S.sending = true; S.pendingText = text; input.value = ''; autoGrow(); notifyConv('');
   render(true);
   try {
     if (Content.active()) await Content.send(text);
     else {
-      S.thread = await post(`api/threads/${S.thread.id}/messages`, {text});
+      S.thread = await post(`api/threads/${S.thread.id}/messages`, {text, ...(context ? {question_context: context} : {})});
       // «Дальше» may have started a new stage or version: pick it up and follow it.
       await refreshRuns(false); await Content.refresh(); remember();
     }

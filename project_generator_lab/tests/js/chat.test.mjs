@@ -591,14 +591,15 @@ test('with every question answered there is nothing over the composer', () => {
   assert.equal(js('askNowBlock')(run), null);
 });
 
-test('the number of the question is put into the message, so the answer is not matched by guesswork', () => {
+test('the visible question is sent separately without putting a marker in human prose', () => {
   const js = page();
   const run = withThread(js, threadWithQuestions([
     {run_id: 'r1', status: 'applied', patches: [{question_numbers: [1]}]},
   ]));
 
-  assert.equal(js('askNowPrefill')(run, ''), 'Вопрос 2: ');
-  assert.equal(js('askNowPrefill')(run, 'уже пишу'), null, 'начатое сообщение не трогаем');
+  const question = js('unansweredQuestions')(run)[0];
+  assert.equal(js('questionContext')(run, question).number, 2);
+  assert.equal(js('questionContext')(run, question).question, question.question);
 });
 
 // Ссылки проверки актуальности, которые не открылись. Методолог жаловался на ссылки, которые
@@ -634,4 +635,18 @@ test('when every source opens, nothing is said about unreachable ones', () => {
   js('S').thread = {runs: ['r1'], messages: []};
 
   assert.doesNotMatch(js('freshnessMessage')(run).textContent, /не открыл/);
+});
+
+
+test('question rendering leaves composer empty and preserves human prose', () => {
+  const js = page({dom: true});
+  const run = withThread(js, threadWithQuestions([]));
+  run.input_card.questions.forEach(q => {q.options = ['На своём компьютере', 'На учебном стенде', 'В браузере'];});
+  js('autoGrow = () => {}');
+  const box = js('document.querySelector("#composerText")');
+  for (const [before, after] of [['', ''], ['Вопрос 3', ''], ['Вопрос 3: ', ''], ['Мой ответ без номера', 'Мой ответ без номера']]) {
+    box.value = before;
+    js('renderAskNow')(run);
+    assert.equal(box.value, after);
+  }
 });
