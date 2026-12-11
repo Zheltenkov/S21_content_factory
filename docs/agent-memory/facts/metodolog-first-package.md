@@ -1,6 +1,6 @@
 ---
 name: metodolog-first-package
-description: Боевой снимок сохранён в Git; первый пакет UX только в metodolog, ОР и 1–56 сохранены
+description: Веткаmetodolog; первый пакет карточек/ответов/контракта выложен на бой20261211-01, main без объединения
 metadata:
   type: decision
 ---
@@ -261,3 +261,5 @@ docs/metodolog-contract-repeat-20261211.md, comparison.json, result.json.
 не выполнялись. URL/ID в .tmp/metodolog-contract-repeat-20261210/preview.json.
 
 Полный lab-прогон:2039passed/30skipped, 133JS, Ruff/mypy103 зелёные. Логи: .tmp/metodolog-contract-checks.log, metodolog-contract-js.log. GitNexus: ожидаемые concept/content symbols, low risk.
+
+11.12.2026 пользователь разрешил боевую выкладку. Пакет27992ef теперь на бою как20261211-01; подробности facts/project-lab-production.md и docs/project-lab-release-20261211.md. Новые платные прогоны не запускались.
