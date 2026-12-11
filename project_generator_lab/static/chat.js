@@ -1028,6 +1028,7 @@ function startConceptEdit(run) {
 // A manual concept revision keeps a durable local draft and creates a new version without a model call.
 function conceptEditor(run) {
   const threadId = S.thread.id, revision = S.thread.answer_revision;
+  const withClarifications = manualCorrectionAllowed(run) && S.thread.draft_changes?.includes('notes');
   const key = `concept-draft.${threadId}.${run.id}`;
   const source = JSON.stringify(run.concept), saved = store.get(key, null);
   const state = saved || {before: run.concept, concept: JSON.parse(source), revision};
@@ -1049,6 +1050,7 @@ function conceptEditor(run) {
   const editor = h('section', {class: 'concept-editor', 'aria-label': 'Редактор черновика замысла'},
     h('h3', {text: 'Черновик замысла'}),
     h('p', {class: 'hint', text: 'Меняйте текст прямо здесь. ОР, часы и ограничения сохраняются. После сохранения нужна повторная проверка.'}),
+    withClarifications ? h('p', {class: 'hint', text: 'Последние уточнения сохранятся вместе с вашей правкой. Проверяющий получит их и текущие задания; новая генерация заданий не запускается.'}) : null,
     field(state.concept, 'title', 'Название замысла', 'concept-title'),
     field(state.concept, 'student_result', 'Итоговая работа участника', 'concept-result'),
     ...state.concept.tasks.map((task, index) => h('fieldset', {class: 'concept-edit-task'},
@@ -1057,7 +1059,7 @@ function conceptEditor(run) {
         ['peer_check','Как проверяет пир'], ['independent_choice','Что решает самостоятельно'], ['support','Материалы и подсказки']]
         .map(([name,label]) => field(task, name, `${index + 1}. ${label}`, `concept-task-${index}-${name}`)))),
     status, error);
-  const save = h('button', {type: 'button', class: 'button primary', text: 'Сохранить правки замысла'});
+  const save = h('button', {type: 'button', class: 'button primary', text: withClarifications ? 'Сохранить правку и уточнения' : 'Сохранить правки замысла'});
   save.addEventListener('click', async () => {
     if (S.sending) return;
     if (S.thread?.id !== threadId || latest()?.id !== run.id) { error.textContent = 'Откройте исходный проект. Черновик сохранён.'; return; }
@@ -1088,6 +1090,10 @@ function reviewInputsChanged(run) {
   return run.id === latest()?.id && (Boolean(S.thread?.draft_changes?.length)
     || (S.thread?.messages || []).some((message) => message.status === 'pending'));
 }
+function manualCorrectionAllowed(run) {
+  return run.id === latest()?.id && !(S.thread?.messages || []).some((message) => message.status === 'pending')
+    && (S.thread?.draft_changes || []).every((field) => field === 'notes');
+}
 function openBriefEditor(field = null) {
   S.tab = 'fields';
   S.fieldEdit = field ? `panel:${field}` : null;
@@ -1097,7 +1103,7 @@ function openBriefEditor(field = null) {
   if (input) { input.scrollIntoView?.({block: 'center'}); input.focus({preventScroll: true}); }
 }
 function editFinding(run, finding, taskNumber = null) {
-  if (reviewInputsChanged(run)) { notifyConv('Сначала учтите уточнения: проверка относится к прежним входам.'); return; }
+  if (!manualCorrectionAllowed(run)) { notifyConv('Сначала согласуйте изменения входов. Ручная правка может учитывать только уточнения, сохраняя остальные условия.'); return; }
   startConceptEdit(run);
   const editor = document.querySelector('.concept-editor');
   if (!editor) return;
@@ -1113,7 +1119,7 @@ function findingActions(run, finding) {
     .map((id) => id.slice(5)).filter((key) => S.thread?.fields?.[key]))];
   const tasks = [...new Set((finding.concept_locations || []).map((location) => /^tasks\.(\d+)(?:\.|$)/.exec(location))
     .filter(Boolean).map((match) => Number(match[1])).filter((number) => run.concept?.tasks?.[number - 1]))];
-  const stale = reviewInputsChanged(run);
+  const stale = !manualCorrectionAllowed(run);
   return h('div', {class: 'finding-actions'},
     fields.length ? h('details', {}, h('summary', {text: 'Изменить исходные данные'}),
       h('div', {class: 'actions'}, fields.map((key) => h('button', {type: 'button', class: 'button small', text: S.thread.fields[key],
@@ -1133,8 +1139,11 @@ function reviewMessage(run, v) {
   return assistant(`проверка · версия ${v}${done && done.model ? ` · ${done.model}` : ''}`,
     reviewInputsChanged(run) ? h('div', {class: 'review-notice', role: 'status'},
       h('strong', {text: 'После проверки сохранены новые уточнения'}),
-      h('p', {class: 'hint', text: 'Замечания ниже относятся к прежним входам. Ответы уже сохранены, но ещё не проверены в обновлённом замысле. Сначала учтите их — затем оценим, какие замечания остались.'}),
-      S.thread.next_step?.action ? h('button', {type: 'button', class: 'button primary', text: S.thread.next_step.button,
+      h('p', {class: 'hint', text: manualCorrectionAllowed(run)
+        ? 'Замечания ниже относятся к прежним входам. Можно исправить текст по замечанию и сохранить его вместе с уточнениями, затем запустить только повторную проверку. Задания заново не создаются.'
+        : 'Замечания ниже относятся к прежним входам. Сначала согласуйте изменения исходных условий — затем оценим, какие замечания остались.'}),
+      manualCorrectionAllowed(run) ? h('button', {type: 'button', class: 'button primary', text: 'Внести правку и перепроверить',
+        onClick: () => startConceptEdit(run)}) : S.thread.next_step?.action ? h('button', {type: 'button', class: 'button primary', text: S.thread.next_step.button,
         onClick: () => advance(S.thread.next_step.action, S.thread.next_step.button)}) : null) : null,
     h('p', {class: 'prose', text: summary}),
     review.findings.length ? h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('span', {class: 'title', text: `Замечания · ${review.findings.length}`})),

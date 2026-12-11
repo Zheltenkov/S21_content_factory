@@ -53,6 +53,58 @@ def test_save_is_durable_no_model_call_and_recheck_uses_edited_concept_only(api,
     assert current["runs"] == api.get(f"/api/threads/{thread['id']}").json()["runs"]
 
 
+def test_save_accepts_only_clarifications_and_rechecks_current_sources_without_design(api, monkeypatch):
+    thread, original, model, body = prepared(api, monkeypatch)
+    notes = "Перед выдачей организатор проверяет среду. Недоступный сервис не считается ошибкой участника."
+    edited = api.post(f"/api/threads/{thread['id']}/fields", json={"field": "notes", "value": notes}).json()
+    body["revision"] = edited["answer_revision"]
+    response = api.post(f"/api/threads/{thread['id']}/concept", json=body)
+    assert response.status_code == 200, response.text
+    current = response.json()
+    child = api.get(f"/api/runs/{current['runs'][-1]}").json()
+    assert child["request"]["brief"] == {**original["request"]["brief"], "notes": notes}
+    assert child["request"]["brief"] == current["draft"] and current["draft_changes"] == []
+    assert child["request"]["materials"] == original["request"]["materials"]
+    assert child["request"]["curriculum"] == original["request"]["curriculum"]
+    assert {e["id"]: e for e in child["evidence"] if e["id"] != "form.notes"} == {
+        e["id"]: e for e in original["evidence"] if e["id"] != "form.notes"}
+    assert next(e["text"] for e in child["evidence"] if e["id"] == "form.notes") == notes
+    assert model.calls == [] and child["review"] is None
+    assert any(c["location"] == "brief.notes" for c in child["changes"])
+    assert api.post(f"/api/threads/{thread['id']}/concept", json=body).json() == current
+    assert api.post(f"/api/threads/{thread['id']}/advance", json={"action": "resume"}).status_code == 200
+    checked = api.get(f"/api/runs/{child['id']}").json()
+    assert checked["status"] == "review" and checked["concept"] == child["concept"]
+    assert {call[0] for call in model.calls} == {"GroundedReview"}
+    payload = next(call[2] for call in model.calls if call[0] == "GroundedReview")
+    assert payload["brief"]["notes"] == notes and "input_card" not in payload
+    assert payload["previous_input_card"] == child["input_card"]
+    assert payload["computed_state"]["manual_clarifications"]["previous_input_card_is_historical"] is True
+    assert payload["computed_state"]["manual_clarifications"]["instruction"] == child["prompt_snapshots"]["manual_review_context"]
+    assert api.get(f"/api/runs/{original['id']}").json() == original
+    # Another text-only revision must not accidentally present the old input card as current again.
+    thread2 = api.get(f"/api/threads/{thread['id']}").json()
+    body2 = {"request_id": str(uuid4()), "run_id": child["id"], "revision": thread2["answer_revision"],
+             "before": checked["concept"], "concept": deepcopy(checked["concept"])}
+    body2["concept"]["tasks"][0]["peer_check"] += " Пир сохраняет результат повторного запуска."
+    child2 = api.post(f"/api/threads/{thread['id']}/concept", json=body2).json()
+    stored2 = api.get(f"/api/runs/{child2['runs'][-1]}").json()
+    assert any(c["location"] == "brief.notes" for c in stored2["changes"])
+    assert stored2["prompt_snapshots"]["manual_review_context"] == child["prompt_snapshots"]["manual_review_context"]
+
+
+@pytest.mark.parametrize("field,value", [("outcomes", "Новая цель"), ("hours", 6), ("tasks_count", 2),
+                                        ("bonus", True), ("tools", "Другие инструменты")])
+def test_notes_permission_does_not_adopt_other_changed_inputs(api, monkeypatch, field, value):
+    thread, original, model, body = prepared(api, monkeypatch)
+    api.post(f"/api/threads/{thread['id']}/fields", json={"field": "notes", "value": "Уточнение"})
+    edited = api.post(f"/api/threads/{thread['id']}/fields", json={"field": field, "value": value}).json()
+    body["revision"] = edited["answer_revision"]
+    assert api.post(f"/api/threads/{thread['id']}/concept", json=body).status_code == 409
+    assert api.get(f"/api/threads/{thread['id']}").json() == edited and model.calls == []
+    assert api.get(f"/api/runs/{original['id']}").json() == original
+
+
 @pytest.mark.parametrize("target", ["outcomes", "hours", "evidence", "task_count", "optional", "boundary"])
 def test_text_editor_cannot_change_contract_or_task_structure(api, monkeypatch, target):
     thread, original, model, body = prepared(api, monkeypatch)

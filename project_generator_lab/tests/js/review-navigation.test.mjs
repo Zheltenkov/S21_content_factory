@@ -23,12 +23,22 @@ test('finding shows the proposed change and links only to existing source fields
 });
 
 test('new answers mark previous findings stale and prevent editing against the wrong input snapshot', () => {
-  const js=workspace();js(`S.thread.draft_changes=['notes'];S.thread.next_step={action:'version',button:'Учесть уточнения'};`);
+  const js=workspace();js(`S.thread.draft_changes=['constraints'];S.thread.next_step={action:'version',button:'Учесть уточнения'};`);
   const row=js('reviewMessage(latest(),1)');
   assert.match(row.textContent,/После проверки сохранены новые уточнения/);
   assert.match(row.textContent,/относятся к прежним входам/);
   assert.equal(row.byTag('button').find(b=>b.textContent==='Исправить задание 1').disabled,true);
   assert.ok(row.byTag('button').find(b=>b.textContent==='Учесть уточнения'));
+});
+
+test('clarifications alone allow a guarded text correction with review instead of regeneration', () => {
+  const js=workspace();js(`S.thread.draft_changes=['notes'];S.thread.next_step={action:'new_version',button:'Пересоздать'};`);
+  const row=js('reviewMessage(latest(),1)');
+  assert.match(row.textContent,/Задания заново не создаются/);
+  assert.ok(row.byTag('button').find(b=>b.textContent==='Внести правку и перепроверить'));
+  assert.equal(Boolean(row.byTag('button').find(b=>b.textContent==='Исправить задание 1').disabled),false);
+  js(`S.thread.messages=[{status:'pending'}]`);
+  assert.equal(js('manualCorrectionAllowed(latest())'),false,'a pending suggestion is not an approved clarification');
 });
 
 test('opening a source correction leaves preview mode and targets exactly the chosen field', () => {

@@ -26,6 +26,7 @@ from .models import (
     considered,
     loose,
 )
+from .review_context import for_review
 from .source_policy import effective_request
 from .validation import (
     append_validation_export,
@@ -466,6 +467,7 @@ async def prepare(run: Run, save: Callable[[Run], None], client: ModelClient, re
             run.events.append(Event(stage=stage, status="done", message="Замысел подготовлен. Предложения отделены от заданных условий.", **metrics.__dict__))
             save(run)
         stage = "review"
+        payload = for_review(run, payload)
         event("running", "Отдельный вызов модели проверяет требования, самостоятельность и выполнимость.")
         report, metrics = await review_client.generate(GroundedReview, run.prompt_snapshots["reviewer"], json.dumps(with_extra(payload, concept=as_given(concept, run), concept_locations=sorted(concept_locations(concept))), ensure_ascii=False))
         review = Review.model_validate(report.model_dump())
