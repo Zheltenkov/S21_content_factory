@@ -146,3 +146,25 @@ def test_corrupt_cache_never_silently_spends_again(api, monkeypatch):
     assert api.post(url, json=body).status_code == 503
     assert len(calls) == 1
     assert api.get(f"/api/threads/{thread['id']}").json() == thread
+
+
+def test_same_context_has_identical_cache_key_across_process_hash_seeds(api, monkeypatch):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    thread, run, _, body, _ = ready(api, monkeypatch)
+    packet = json.dumps({"thread": thread, "run": run.model_dump(mode="json"), "body": body})
+    script = """import hashlib,json,sys
+from project_generator_lab.concept.thread import Thread
+from project_generator_lab.concept.models import Run
+from project_generator_lab.concept.correction_choices import CorrectionRequest,correction_payload
+d=json.load(sys.stdin)
+p,_=correction_payload(Thread.model_validate({k:v for k,v in d['thread'].items() if k in Thread.model_fields}),Run.model_validate(d['run']),CorrectionRequest.model_validate(d['body']))
+print(hashlib.sha256(json.dumps(p,sort_keys=True,ensure_ascii=False).encode()).hexdigest())
+"""
+    outputs = [subprocess.check_output([sys.executable, "-c", script], input=packet, text=True,
+        env={**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": str(Path(__file__).resolve().parents[3])})
+        for seed in ("1", "42", "873")]
+    assert len(set(outputs)) == 1, "A different worker must reuse the exact same cached model answer"

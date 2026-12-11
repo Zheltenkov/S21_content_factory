@@ -109,7 +109,8 @@ def correction_payload(thread: Thread, run: Run, body: CorrectionRequest) -> tup
             evidence.append({"id": f"form.{key}", "text": getattr(thread.draft, key)})
     payload: dict[str, object] = {"source": source, "scope": "task" if body.task_number else "brief", "target": target,
                "allowed_fields": sorted(allowed), "brief": thread.draft.for_concept(),
-               "concept": run.concept.model_dump(), "evidence": evidence}
+               # Evidence is an ID-keyed set: iteration order must not change the paid cache key across workers.
+               "concept": run.concept.model_dump(), "evidence": sorted(evidence, key=lambda item: str(item["id"]))}
     return payload, allowed
 
 
