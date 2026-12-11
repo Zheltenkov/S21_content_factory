@@ -5,10 +5,10 @@
   <title>Подготовка проекта · Школа 21</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="static/css/fonts.css">
-  <link rel="stylesheet" href="static/chat.css?v=20261211-metodolog-14">
-  <script src="static/chat-review.js?v=20261211-metodolog-14" defer></script>
-  <script src="static/content.js?v=20261211-metodolog-14" defer></script>
-  <script src="static/chat.js?v=20261211-metodolog-14" defer></script>
+  <link rel="stylesheet" href="static/chat.css?v=20261211-metodolog-15">
+  <script src="static/chat-review.js?v=20261211-metodolog-15" defer></script>
+  <script src="static/content.js?v=20261211-metodolog-15" defer></script>
+  <script src="static/chat.js?v=20261211-metodolog-15" defer></script>
 </head>
 <body>
 <div class="app intake-mode" id="app">
@@ -126,8 +126,8 @@
       <header class="conv-head">
         <button type="button" class="icon-button menu-toggle" data-toggle="side" aria-label="Открыть список проектов"><span data-icon="menu"></span></button>
         <div class="conv-title"><strong id="convTitle"></strong><small id="convSub"></small></div>
-        <button type="button" class="button secondary small" id="previewButton">Предпросмотр</button>
-        <button type="button" class="button secondary small panel-toggle" data-toggle="panel" aria-label="Показать задание на генерацию">Задание<span class="count" id="panelCount" hidden></span></button>
+        <button type="button" class="button secondary small" id="previewButton" hidden>Текст проекта</button>
+        <button type="button" class="button primary brief-edit-button" id="editBriefButton" aria-label="Редактировать исходные данные проекта"><span data-icon="pencil"></span>Редактировать данные<span class="count" id="panelCount" hidden></span></button>
       </header>
       <nav class="journey" aria-label="Путь подготовки проекта">
         <ol class="stepper" id="stepper" aria-label="Этапы подготовки"></ol>
@@ -147,19 +147,18 @@
             <span class="hint composer-hint">Enter — отправить · «дальше» — следующий этап</span>
             <button type="submit" class="send" id="sendButton" aria-label="Отправить"><span data-icon="send"></span></button>
         </form>
-        <p class="composer-note" id="composerNote">Ответы и просьбы становятся правками задания, замысел строится только по нему. Задание целиком — кнопка «Задание» вверху.</p>
+        <p class="composer-note" id="composerNote">Ответы и просьбы становятся правками задания, замысел строится только по нему. Задание целиком — кнопка «Редактировать данные» вверху.</p>
       </div>
     </section>
   </main>
 
-  <aside class="panel" id="panel" aria-label="Задание на генерацию" hidden>
+  <aside class="panel" id="panel" aria-label="Редактор проекта" hidden>
     <div class="panel-head">
-      <div><h2>Задание на генерацию</h2><p id="versionLine"></p></div>
-      <button type="button" class="icon-button panel-close" data-toggle="panel" aria-label="Скрыть задание"><span data-icon="x"></span></button>
+      <div><h2 id="panelTitle">Исходные данные проекта</h2><p id="versionLine"></p></div>
+      <button type="button" class="icon-button panel-close" data-toggle="panel" aria-label="Закрыть редактор"><span data-icon="x"></span></button>
     </div>
-    <div class="tabs" role="tablist" aria-label="Задание">
-      <button type="button" role="tab" data-tab="fields">Поля</button>
-      <button type="button" role="tab" data-tab="preview">Предпросмотр</button>
+    <div class="tabs" id="panelTabs" role="tablist" aria-label="Исходные данные">
+      <button type="button" role="tab" data-tab="fields">Данные</button>
       <button type="button" role="tab" data-tab="history">История</button>
       <button type="button" role="tab" data-tab="context">Контекст ИИ</button>
     </div>

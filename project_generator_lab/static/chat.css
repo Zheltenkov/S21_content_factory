@@ -32,7 +32,7 @@ svg.icon { width: 16px; height: 16px; flex-shrink: 0; }
 .stage { min-width: 0; height: 100vh; display: flex; flex-direction: column; }
 /* The brief is a drawer on every screen: the chat keeps the width, the brief opens on demand. */
 .panel { background: var(--surface); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-width: 0;
-  position: fixed; top: 0; right: 0; bottom: 0; width: min(440px, 100vw); z-index: 30; transform: translateX(100%); transition: transform .2s; box-shadow: -12px 0 32px rgba(15, 20, 25, .12); }
+  position: fixed; top: 0; right: 0; bottom: 0; width: min(960px, calc(100vw - 48px)); z-index: 30; transform: translateX(100%); transition: transform .2s; box-shadow: -12px 0 32px rgba(15, 20, 25, .12); }
 .app.panel-open .panel { transform: none; }
 @media (prefers-reduced-motion: reduce) { .panel { transition: none; } }
 .backdrop { position: fixed; inset: 0; background: rgba(15, 20, 25, .28); z-index: 20; }
@@ -250,6 +250,20 @@ button.card-head[aria-expanded="true"] svg { transform: rotate(180deg); }
 .tabs button { min-height: 40px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; font-size: 13px; font-weight: 600; color: var(--muted); }
 .tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); }
 .panel-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 16px 16px; }
+.panel textarea { min-height: 220px; height: 34vh; max-height: 65vh; resize: vertical; line-height: 1.6; }
+.panel textarea[id$="-outcomes"], .panel textarea[id$="-description"] { min-height: 300px; height: 46vh; }
+.panel .brief-field .value { max-width: 82ch; font-size: 15px; }
+.panel-head h2 { font-size: 19px; }
+.button.brief-edit-button { min-height: 40px; background: var(--accent-ink); border-color: var(--accent-ink); }
+.review-notice { padding: 16px 20px; background: var(--warn-bg); border: 1px solid var(--line); border-radius: 12px; display: grid; gap: 10px; }
+.finding-suggestion { display: grid; gap: 5px; margin: 12px 0; }
+.finding-suggestion strong { font-size: 13px; color: var(--accent-ink); }
+.finding-suggestion p { margin: 0; }
+.finding-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.finding-actions details { width: 100%; }
+.finding-actions summary { cursor: pointer; color: var(--accent-ink); font-size: 13px; font-weight: 600; }
+.finding-actions details .actions { margin-top: 10px; }
+.finding-focus { padding: 16px; background: var(--info-bg); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 16px; }
 .brief-group { margin: 14px 10px 6px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .brief-field { padding: 10px 10px 12px; margin-bottom: 4px; border-radius: 10px; display: flex; flex-direction: column; gap: 4px; }
 .brief-field.pending { background: var(--warn-bg); } .brief-field.changed { background: #f1f8f3; }
@@ -281,6 +295,9 @@ button.card-head[aria-expanded="true"] svg { transform: rotate(180deg); }
   .stepper li:not(.current) span { display: none; }
 }
 @media (max-width: 760px) {
+  .panel { width: 100vw; }
+  .conv-head .brief-edit-button { padding: 0 10px; font-size: 12px; }
+  .conv-head .brief-edit-button svg { display: none; }
   .app, .app.intake-mode { grid-template-columns: minmax(0, 1fr); }
   .sidebar { position: fixed; top: 0; bottom: 0; left: 0; width: 280px; z-index: 31; transform: translateX(-100%); transition: transform .2s; }
   .app.side-open .sidebar { transform: none; }
@@ -478,3 +495,9 @@ button.card-head[aria-expanded="true"] svg { transform: rotate(180deg); }
 .concept-edit-field textarea { box-sizing:border-box; width:100%; min-height:90px; resize:vertical; font:inherit; line-height:1.5; padding:12px; border:1px solid var(--line, #ccc); border-radius:8px; background:var(--paper, #fff); color:inherit; }
 .concept-edit-task { min-width:0; margin-block:24px; padding:16px; border:1px solid var(--line, #ddd); border-radius:12px; }
 @media(max-width:600px) { .concept-editor { padding:12px; } .concept-edit-task { padding:10px; } }
+
+@media (max-width: 560px) {
+  .conv-head { flex-wrap: wrap; }
+  .conv-head .conv-title { flex: 1 1 calc(100% - 56px); }
+  .conv-head #previewButton, .conv-head #editBriefButton { flex: 1; }
+}

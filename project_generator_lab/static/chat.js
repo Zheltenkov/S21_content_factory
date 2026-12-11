@@ -1084,17 +1084,67 @@ function conceptEditor(run) {
   return editor;
 }
 const locationLabel = (loc) => (loc.startsWith('tasks.') ? `задание ${loc.slice(6)}` : loc.startsWith('decisions.') ? `обоснование ${loc.slice(10)}` : loc === 'tasks' ? 'задания' : loc);
+function reviewInputsChanged(run) {
+  return run.id === latest()?.id && (Boolean(S.thread?.draft_changes?.length)
+    || (S.thread?.messages || []).some((message) => message.status === 'pending'));
+}
+function openBriefEditor(field = null) {
+  S.tab = 'fields';
+  S.fieldEdit = field ? `panel:${field}` : null;
+  renderPanel();
+  if (!$('#app').classList.contains('panel-open')) toggleDrawer('panel');
+  const input = field && document.getElementById(`brief-panel-${field}`);
+  if (input) { input.scrollIntoView?.({block: 'center'}); input.focus({preventScroll: true}); }
+}
+function editFinding(run, finding, taskNumber = null) {
+  if (reviewInputsChanged(run)) { notifyConv('Сначала учтите уточнения: проверка относится к прежним входам.'); return; }
+  startConceptEdit(run);
+  const editor = document.querySelector('.concept-editor');
+  if (!editor) return;
+  editor.prepend(h('div', {class: 'finding-focus'}, h('strong', {text: 'Правка по замечанию'}),
+    h('p', {text: expandOutcomes(run, finding.message)}),
+    finding.suggestion ? h('p', {text: `Предложение: ${expandOutcomes(run, finding.suggestion)}`}) : null));
+  const input = taskNumber && document.getElementById(`concept-task-${taskNumber - 1}-action`);
+  input?.scrollIntoView?.({block: 'center'}); input?.focus({preventScroll: true});
+}
+function findingActions(run, finding) {
+  if (run.id !== latest()?.id || !['review', 'interrupted'].includes(run.status) || Content.active()) return null;
+  const fields = [...new Set((finding.evidence_ids || []).filter((id) => id.startsWith('form.'))
+    .map((id) => id.slice(5)).filter((key) => S.thread?.fields?.[key]))];
+  const tasks = [...new Set((finding.concept_locations || []).map((location) => /^tasks\.(\d+)(?:\.|$)/.exec(location))
+    .filter(Boolean).map((match) => Number(match[1])).filter((number) => run.concept?.tasks?.[number - 1]))];
+  const stale = reviewInputsChanged(run);
+  return h('div', {class: 'finding-actions'},
+    fields.length ? h('details', {}, h('summary', {text: 'Изменить исходные данные'}),
+      h('div', {class: 'actions'}, fields.map((key) => h('button', {type: 'button', class: 'button small', text: S.thread.fields[key],
+        onClick: () => openBriefEditor(key)})))) : null,
+    tasks.length ? tasks.map((number) => h('button', {type: 'button', class: 'button small', text: `Исправить задание ${number}`,
+      disabled: stale, onClick: () => editFinding(run, finding, number)}))
+      : h('button', {type: 'button', class: 'button small', text: 'Редактировать замысел', disabled: stale,
+        onClick: () => editFinding(run, finding)}),
+    h('button', {type: 'button', class: 'link-button', text: 'Обсудить исправление', onClick: () => {
+      addToComposer(`Предложи конкретное исправление по замечанию: ${expandOutcomes(run, finding.message)}\n${finding.suggestion ? `Рекомендация проверяющего: ${expandOutcomes(run, finding.suggestion)}\n` : ''}Учти мои последние уточнения. Сохрани образовательные результаты и обязательные ограничения.`);
+    }}));
+}
 function reviewMessage(run, v) {
   const review = run.review;
   const done = lastEvent(run, 'review', 'done');
   const summary = expandOutcomes(run, review.summary.replace('В демонстрационном режиме они не блокируют согласование.', '').trim());
   return assistant(`проверка · версия ${v}${done && done.model ? ` · ${done.model}` : ''}`,
+    reviewInputsChanged(run) ? h('div', {class: 'review-notice', role: 'status'},
+      h('strong', {text: 'После проверки сохранены новые уточнения'}),
+      h('p', {class: 'hint', text: 'Замечания ниже относятся к прежним входам. Ответы уже сохранены, но ещё не проверены в обновлённом замысле. Сначала учтите их — затем оценим, какие замечания остались.'}),
+      S.thread.next_step?.action ? h('button', {type: 'button', class: 'button primary', text: S.thread.next_step.button,
+        onClick: () => advance(S.thread.next_step.action, S.thread.next_step.button)}) : null) : null,
     h('p', {class: 'prose', text: summary}),
     review.findings.length ? h('div', {class: 'card'}, h('div', {class: 'card-head'}, h('span', {class: 'title', text: `Замечания · ${review.findings.length}`})),
       review.findings.map((f) => h('div', {class: 'card-row finding'},
         h('div', {class: 'chips'}, h('span', {class: f.origin === 'system' ? 'tag grey' : 'tag warn', text: f.origin === 'system' ? 'Проверка кодом' : 'Проверяющий ИИ'}),
           (f.concept_locations || []).length ? h('span', {class: 'hint', text: f.concept_locations.map(locationLabel).join(', ')}) : null),
-        h('strong', {text: expandOutcomes(run, f.message)}), f.suggestion ? h('p', {text: expandOutcomes(run, f.suggestion)}) : null)))
+        h('strong', {text: expandOutcomes(run, f.message)}),
+        h('div', {class: 'finding-suggestion'}, h('strong', {text: 'Что исправить'}),
+          h('p', {text: f.suggestion ? expandOutcomes(run, f.suggestion) : 'Проверяющий не предложил конкретной правки. Обсудите замечание в чате перед изменением текста.'})),
+        findingActions(run, f))))
       : h('p', {class: 'hint', text: 'Замечаний нет. Решение о согласовании за методологом.'}),
     (review.outcomes || []).length ? collapsible(`outcomes-${run.id}`, `Результаты → действие → сдача → P2P · ${review.outcomes.length}`, null, false, () => review.outcomes.map((o) =>
       h('div', {class: 'card-row'}, h('div', {class: 'chips'}, h('strong', {text: outcomeName(run, o.outcome_number).replace(/^«|»$/g, '')}), h('span', {class: o.status === 'confirmed' ? 'tag ok' : 'tag warn', text: CHECK[o.status] || o.status})),
@@ -1426,6 +1476,7 @@ function projectSnapshot(run) {
 }
 function renderHeader(run) {
   $('#convTitle').textContent = S.thread.draft.title;
+  $('#previewButton').hidden = !S.content?.exists;
   $('#convSub').textContent = [S.thread.draft.block, run.request.curriculum ? run.request.curriculum.filename : 'без учебного плана'].filter(Boolean).join(' · ');
   const journey = journeyState(run, S.content, ProjectReview.complete());
   const {steps, current} = journey;
@@ -1471,7 +1522,7 @@ function updateComposer() {
   }
   $('#composerNote').textContent = Content.active()
     ? 'Просьбы становятся правками текста: вы применяете их на карточке. Согласованное ИИ не переписывает; README и чек-лист собирает код.'
-    : 'Ответы и просьбы становятся правками задания, замысел строится только по нему. Задание целиком — кнопка «Задание» вверху.';
+    : 'Ответы и просьбы становятся правками задания, замысел строится только по нему. Задание целиком — кнопка «Редактировать данные» вверху.';
 }
 async function send(event) {
   event.preventDefault();
@@ -1631,9 +1682,10 @@ function briefFieldForm(key, context) {
       error.textContent = 'Сверьте своё значение с текущим. «Сохранить» применит вашу правку.';
     } catch (e) { error.textContent = e.message; }
   }});
-  const current = h('p', {class: 'hint', text: `Текущее значение: ${fmt(key, value) || 'не указано'}`});
+  const current = h('details', {class: 'brief-current'}, h('summary', {text: 'Показать сохранённое значение'}),
+    h('p', {class: 'hint', text: fmt(key, value) || 'не указано'}));
   if (JSON.stringify(draft.before) !== JSON.stringify(value)) error.textContent = 'Поле изменилось с момента начала правки. Сначала сверьте его с текущим значением.';
-  const form = h('form', {'aria-label': `Редактирование: ${label}`}, h('label', {for: input.id || `brief-${context}-${key}`, text: label}), input,
+  const form = h('form', {'aria-label': `Редактирование: ${label}`}, h('label', {class: 'sr-only', for: input.id || `brief-${context}-${key}`, text: label}), input,
     current, persistence, error, h('div', {class: 'row'}, close, discard, save), reconcile);
   persist();
   form.addEventListener('submit', async (event) => {
@@ -1740,6 +1792,7 @@ function contextTab(run) {
 function renderFooter(run) {
   // Stage actions live in the chat («Что дальше»); the brief only offers the files.
   const step = S.thread.next_step || {};
+  $('#panelFoot').hidden = S.tab === 'preview';
   $('#panelFoot').replaceChildren(h('p', {class: 'hint', text: step.title ? `${step.title}. Следующий шаг — в подсказках внизу чата.` : ''}),
     h('div', {class: 'buttons'}, h('a', {class: 'button', href: `api/runs/${run.id}/export/md`, text: 'Скачать текст'}),
       h('a', {class: 'button', href: `api/runs/${run.id}/export/json`, text: 'JSON'})));
@@ -1750,7 +1803,7 @@ function previewSignature() { return JSON.stringify(S.content || null); }
 function previewTab() {
   const content = S.content;
   if (!content?.exists) return [h('div', {class: 'preview-state'}, h('h3', {text: 'Предпросмотр проекта'}),
-    h('p', {text: 'Текст появится здесь, как только будет подготовлена первая часть контента. Замысел и ОР доступны во вкладке «Поля».'}))];
+    h('p', {text: 'Текст появится здесь, как только будет подготовлена первая часть контента. Замысел показан в чате, исходные ОР — в редакторе данных.'}))];
   const threadId = S.thread.id, contentId = content.id, signature = previewSignature();
   const key = `${threadId}:${contentId}:${signature}`;
   let entry = projectPreviews.get(key);
@@ -1778,6 +1831,8 @@ function previewTab() {
 function renderPanel() {
   const t = S.thread, run = latest();
   if (!t || !run) return;
+  $('#panelTitle').textContent = S.tab === 'preview' ? 'Текст проекта' : 'Исходные данные проекта';
+  $('#panelTabs').hidden = S.tab === 'preview';
   const pendingCount = t.messages.filter((m) => m.status === 'pending').reduce((sum, m) => sum + m.patches.length, 0);
   $('#versionLine').textContent = [`Версия ${t.runs.length}`, t.draft_changes.length ? `в черновике изменено: ${t.draft_changes.length}` : null,
     pendingCount ? `ждут решения: ${pendingCount}` : null].filter(Boolean).join(' · ');
@@ -1853,6 +1908,7 @@ async function init() {
   $('#composerText').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#composer').requestSubmit(); } });
   document.querySelectorAll('.tabs [data-tab]').forEach((b) => b.addEventListener('click', () => { S.tab = b.dataset.tab; S.fieldEdit = null; renderPanel(); }));
   document.querySelectorAll('[data-toggle]').forEach((b) => b.addEventListener('click', () => toggleDrawer(b.dataset.toggle)));
+  $('#editBriefButton').addEventListener('click', () => openBriefEditor());
   $('#previewButton').addEventListener('click', () => {
     S.tab = 'preview'; S.fieldEdit = null; renderPanel();
     // A direct preview action opens the existing panel; it never toggles an already open preview shut.
