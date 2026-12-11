@@ -105,6 +105,22 @@ def test_notes_permission_does_not_adopt_other_changed_inputs(api, monkeypatch, 
     assert api.get(f"/api/runs/{original['id']}").json() == original
 
 
+def test_regular_generation_after_notes_change_keeps_its_current_interpreter_card(api, monkeypatch):
+    thread, original, model, _ = prepared(api, monkeypatch)
+    api.post(f"/api/threads/{thread['id']}/fields", json={"field": "notes", "value": "Новый контекст для обычного проектирования"})
+    version = api.post(f"/api/threads/{thread['id']}/versions")
+    assert version.status_code == 200, version.text
+    rid = version.json()["runs"][-1]
+    assert api.post(f"/api/runs/{rid}/confirm-inputs").status_code == 202
+    checked = api.get(f"/api/runs/{rid}").json()
+    assert checked["status"] == "review"
+    assert any(c["location"] == "brief.notes" for c in checked["changes"])
+    assert "manual_review_context" not in checked["prompt_snapshots"]
+    assert {call[0] for call in model.calls} >= {"InputCard", "Concept", "GroundedReview"}
+    payload = next(call[2] for call in reversed(model.calls) if call[0] == "GroundedReview")
+    assert payload["input_card"] == checked["input_card"] and "previous_input_card" not in payload
+
+
 @pytest.mark.parametrize("target", ["outcomes", "hours", "evidence", "task_count", "optional", "boundary"])
 def test_text_editor_cannot_change_contract_or_task_structure(api, monkeypatch, target):
     thread, original, model, body = prepared(api, monkeypatch)

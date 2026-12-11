@@ -8,7 +8,7 @@ PROMPT = Path(__file__).parent / "prompts" / "manual_review_context.md"
 
 
 def for_review(run: Run, payload: dict[str, object]) -> dict[str, object]:
-    if not any(change.location == "brief.notes" for change in run.changes):
+    if "manual_review_context" not in run.prompt_snapshots or not any(change.location == "brief.notes" for change in run.changes):
         return payload
     result = dict(payload)
     # Preserve the old interpretation for evidence tracing, without presenting it as current input analysis.
