@@ -288,7 +288,7 @@ def test_chat_has_no_field_filter_and_the_brief_is_a_drawer():
     html, js, css = ((STATIC / name).read_text(encoding="utf-8") for name in ("chat.html", "chat.js", "chat.css"))
     assert "targetField" not in html and "target_field" not in js
     assert "grid-template-columns: 264px minmax(0, 1fr);" in css and "420px;" not in css.split(".panel {")[0]
-    assert "api/threads/${S.thread.id}/advance" in js and "nextStepMessage" in js and "programMapMessage" in js and "suggestions" in js
+    assert "nextStepMessage" in js and "programMapMessage" in js and "suggestions" in js
     assert "rel: 'noopener noreferrer'" in js
 
 

@@ -102,9 +102,10 @@ test('unsaved concept cannot be approved and can be explicitly discarded',()=>{
 test('a fast completed stage refreshes its next action instead of keeping a stale progress label',async()=>{
   const js=setup();
   js(`waiting=()=>{};done=()=>{};remember=()=>{};schedulePoll=()=>{};refreshBudget=()=>{};Content.refresh=async()=>{};
-    post=async()=>({...S.thread,next_step:{title:'Идёт разбор',action:null}});
+    globalThis.advanceUrl='';post=async(url)=>{advanceUrl=url;return {...S.thread,next_step:{title:'Идёт разбор',action:null}}};
     refreshRuns=async()=>{S.runs.r1.status='review'};
     api=async()=>({...S.thread,next_step:{title:'Замысел готов',action:'approve'}});`);
   await js('advance')( 'resume','Повторная проверка');
   assert.equal(js('S.thread.next_step.action'),'approve');
+  assert.equal(js('advanceUrl'),'api/threads/t1/advance');
 });
