@@ -22,6 +22,7 @@ load_dotenv(ROOT.parent / ".env", override=False)
 from . import bridge  # noqa: E402 - modules read the environment loaded above
 from . import usage as project_usage  # noqa: E402
 from .concept import runs  # noqa: E402
+from .concept.correction_choices import router as correction_choices_router  # noqa: E402
 from .concept.dialogue import router as dialogue_router  # noqa: E402
 from .concept.freshness import router as freshness_router  # noqa: E402
 from .concept.freshness import search_model  # noqa: E402
@@ -165,6 +166,7 @@ app.include_router(runs.router)
 app.include_router(dialogue_router)
 app.include_router(freshness_router)
 app.include_router(manual_concept_router)
+app.include_router(correction_choices_router)
 # The content stage reads an approved concept only through the bridge: the modules never import each other.
 content.configure(handoff=bridge.handoff)
 app.include_router(content.router)

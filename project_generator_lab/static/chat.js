@@ -1013,8 +1013,10 @@ function conceptMessage(run, v) {
       ['Контекст программы', c.program_summary], ['Роль проекта', c.project_role], ['Предполагаемая подготовка', c.prerequisites],
       ['Где пригодится дальше', c.later_use], ['За пределами проекта', c.out_of_scope], ['Что подготовить для генерации', c.material_gaps]]
       .map(([label, value]) => [label, Array.isArray(value) ? value.map((v) => expandOutcomes(run, v)) : expandOutcomes(run, value)]))),
-    collapsible(`decisions-${run.id}`, `Обоснования · ${c.decisions.length}`, null, false, () => c.decisions.map((d) =>
-      h('div', {class: 'card-row'}, h('div', {class: 'chips'}, kindTag(d.kind), h('strong', {text: d.title})), h('div', {class: 'task-sub', text: expandOutcomes(run, d.explanation)})))),
+    collapsible(`decisions-${run.id}`, `Обоснования · ${c.decisions.length}`, null, false, () => c.decisions.map((d, index) =>
+      h('div', {class: 'card-row'}, h('div', {class: 'chips'}, kindTag(d.kind), h('strong', {text: d.title})),
+        h('div', {class: 'task-sub', text: expandOutcomes(run, d.explanation)}),
+        d.kind === 'conflict' ? conflictActions(run, index) : null))),
     run.id === latest().id && !Content.active() && ['review', 'interrupted'].includes(run.status)
       ? h('div', {class: 'actions'}, h('button', {type: 'button', class: 'button', text: 'Редактировать черновик замысла',
         onClick: () => startConceptEdit(run)})) : null);
@@ -1113,6 +1115,91 @@ function editFinding(run, finding, taskNumber = null) {
   const input = taskNumber && document.getElementById(`concept-task-${taskNumber - 1}-action`);
   input?.scrollIntoView?.({block: 'center'}); input?.focus({preventScroll: true});
 }
+// Alternatives are proposals: a radio changes only the preview, saving stays in the guarded editor.
+function correctionChooser(run, source, index, taskNumber = null) {
+  const host = h('div', {class: 'correction-chooser', 'aria-label': 'Варианты исправления'});
+  const threadId = S.thread.id, revision = S.thread.answer_revision;
+  const current = () => S.thread?.id === threadId && latest()?.id === run.id && S.thread.answer_revision === revision;
+  const manual = () => {
+    if (!current()) return;
+    taskNumber ? editFinding(run, run.review.findings[index], taskNumber) : openBriefEditor();
+  };
+  const load = async () => {
+    host.replaceChildren(h('p', {class: 'hint', role: 'status', text: 'Готовлю варианты исправления… Исходный текст сохраняется.'}));
+    try {
+      const result = await post(`api/threads/${encodeURIComponent(threadId)}/correction-options`,
+        {run_id: run.id, revision, source, index, task_number: taskNumber});
+      if (!current()) return;
+      let chosen = null;
+      const error = h('p', {class: 'hint', role: 'alert'}), preview = h('div', {class: 'correction-preview', 'aria-live': 'polite'});
+      const open = h('button', {type: 'button', class: 'button primary small', disabled: true, text: 'Открыть выбранную правку'});
+      const group = h('fieldset', {class: 'answer-options'}, h('legend', {text: 'Как исправим? Выберите вариант или отредактируйте вручную.'}),
+        result.options.map((option, number) => {
+          const radio = h('input', {type: 'radio', name: `correction-${run.id}-${source}-${index}-${taskNumber || 0}`, value: String(number),
+            onChange: () => {
+              chosen = option; open.disabled = false;
+              preview.replaceChildren(h('strong', {text: 'Предлагаемый текст'}), ...option.edits.map((edit) =>
+                h('div', {class: 'correction-text'}, h('span', {class: 'hint', text: correctionFieldLabel(edit.field)}), h('p', {text: fmt(edit.field, edit.value)}))));
+            }});
+          return h('label', {class: 'answer-option'}, radio, h('span', {}, h('strong', {text: option.title}),
+            h('span', {class: 'correction-explanation', text: option.explanation})));
+        }));
+      open.addEventListener('click', () => {
+        if (!current()) { error.textContent = 'Проект изменился. Обновите варианты; ваш текст не изменён.'; return; }
+        try { stageCorrection(run, result, chosen); }
+        catch (problem) { error.textContent = problem.message; }
+      });
+      host.replaceChildren(group, preview, error, h('div', {class: 'actions'}, open,
+        h('button', {type: 'button', class: 'button small', text: 'Исправить вручную', onClick: manual})),
+        h('p', {class: 'hint', text: taskNumber
+          ? 'Выбор ничего не применяет. В редакторе можно изменить текст и отдельно сохранить. Затем нужна повторная проверка.'
+          : 'Выбор откроет нужное поле. Сохраните решение отдельно. Если меняются исходные условия, потребуется пересмотр замысла.'}));
+    } catch (problem) {
+      if (!current()) return;
+      host.replaceChildren(h('p', {class: 'hint', role: 'alert', text: problem.message}), h('div', {class: 'actions'},
+        h('button', {type: 'button', class: 'button small', text: 'Повторить запрос вариантов', onClick: load}),
+        h('button', {type: 'button', class: 'button small', text: 'Исправить вручную', onClick: manual})));
+    }
+  };
+  load();
+  return host;
+}
+const correctionFieldLabel = (field) => ({action: 'Что делает участник', deliverable: 'Что сдаёт', peer_check: 'Как проверяет пир',
+  independent_choice: 'Что решает самостоятельно', support: 'Материалы и подсказки'}[field] || S.thread.fields?.[field] || field);
+function stageCorrection(run, result, option) {
+  if (!option || result.run_id !== latest()?.id || result.revision !== S.thread.answer_revision) throw new Error('Обновите варианты для текущей версии проекта.');
+  if (result.task_number) {
+    if (!manualCorrectionAllowed(run)) throw new Error('Сначала согласуйте изменения входов.');
+    const key = `concept-draft.${S.thread.id}.${run.id}`, before = JSON.stringify(run.concept);
+    const draft = store.get(key, null) || {before: run.concept, concept: JSON.parse(before), revision: result.revision};
+    if (JSON.stringify(draft.before) !== before || draft.revision !== result.revision) throw new Error('Есть черновик другой версии. Сначала сверьте его с текущей.');
+    const number = result.task_number - 1, target = draft.concept.tasks[number], original = run.concept.tasks[number];
+    for (const edit of option.edits) {
+      if (!['action','deliverable','peer_check','independent_choice','support'].includes(edit.field)) throw new Error('Предложение меняет защищённое поле.');
+      if (target[edit.field] !== original[edit.field]) throw new Error('В этом поле уже есть ваша правка. Сначала сохраните или отмените её; мы не будем её затирать.');
+    }
+    for (const edit of option.edits) target[edit.field] = edit.value;
+    delete draft.requestId;
+    store.set(key, draft);
+    if (JSON.stringify(store.get(key, null)) !== JSON.stringify(draft)) throw new Error('Браузер не сохранил предложение. Скопируйте текст из предпросмотра.');
+    startConceptEdit(run);
+    const input = document.getElementById(`concept-task-${number}-${option.edits[0].field}`);
+    input?.scrollIntoView?.({block: 'center'}); input?.focus({preventScroll: true});
+  } else {
+    if (option.edits.length !== 1 || !['start_level','start_skills','audience','notes'].includes(option.edits[0].field)) throw new Error('Эта правка требует отдельного согласования исходных требований.');
+    const edit = option.edits[0], key = briefDraftKey(S.thread.id, run.id, edit.field);
+    if (store.get(key, null)) throw new Error('У этого поля уже есть ваш черновик. Сначала сохраните или удалите его.');
+    store.set(key, {before: S.thread.draft[edit.field], raw: edit.value, request_id: crypto.randomUUID()});
+    if (!store.get(key, null)) throw new Error('Браузер не сохранил предложение. Скопируйте текст из предпросмотра.');
+    openBriefEditor(edit.field);
+  }
+}
+function conflictActions(run, index) {
+  if (run.id !== latest()?.id || !['review', 'interrupted'].includes(run.status) || Content.active()) return null;
+  const host = h('div', {class: 'correction-slot'});
+  return h('div', {class: 'finding-actions'}, h('button', {type: 'button', class: 'button small', text: 'Устранить противоречие',
+    onClick: () => host.replaceChildren(correctionChooser(run, 'decision', index))}), host);
+}
 function findingActions(run, finding) {
   if (run.id !== latest()?.id || !['review', 'interrupted'].includes(run.status) || Content.active()) return null;
   const fields = [...new Set((finding.evidence_ids || []).filter((id) => id.startsWith('form.'))
@@ -1120,17 +1207,20 @@ function findingActions(run, finding) {
   const tasks = [...new Set((finding.concept_locations || []).map((location) => /^tasks\.(\d+)(?:\.|$)/.exec(location))
     .filter(Boolean).map((match) => Number(match[1])).filter((number) => run.concept?.tasks?.[number - 1]))];
   const stale = !manualCorrectionAllowed(run);
+  const choices = h('div', {class: 'correction-slot'});
   return h('div', {class: 'finding-actions'},
+    h('button', {type: 'button', class: 'button small', text: 'Выбрать исправление входных данных',
+      onClick: () => choices.replaceChildren(correctionChooser(run, 'finding', run.review.findings.indexOf(finding)))}),
     fields.length ? h('details', {}, h('summary', {text: 'Изменить исходные данные'}),
       h('div', {class: 'actions'}, fields.map((key) => h('button', {type: 'button', class: 'button small', text: S.thread.fields[key],
         onClick: () => openBriefEditor(key)})))) : null,
     tasks.length ? tasks.map((number) => h('button', {type: 'button', class: 'button small', text: `Исправить задание ${number}`,
-      disabled: stale, onClick: () => editFinding(run, finding, number)}))
+      disabled: stale, onClick: () => choices.replaceChildren(correctionChooser(run, 'finding', run.review.findings.indexOf(finding), number))}))
       : h('button', {type: 'button', class: 'button small', text: 'Редактировать замысел', disabled: stale,
         onClick: () => editFinding(run, finding)}),
     h('button', {type: 'button', class: 'link-button', text: 'Обсудить исправление', onClick: () => {
       addToComposer(`Предложи конкретное исправление по замечанию: ${expandOutcomes(run, finding.message)}\n${finding.suggestion ? `Рекомендация проверяющего: ${expandOutcomes(run, finding.suggestion)}\n` : ''}Учти мои последние уточнения. Сохрани образовательные результаты и обязательные ограничения.`);
-    }}));
+    }}), choices);
 }
 function reviewMessage(run, v) {
   const review = run.review;

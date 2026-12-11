@@ -263,6 +263,12 @@ button.card-head[aria-expanded="true"] svg { transform: rotate(180deg); }
 .finding-actions details { width: 100%; }
 .finding-actions summary { cursor: pointer; color: var(--accent-ink); font-size: 13px; font-weight: 600; }
 .finding-actions details .actions { margin-top: 10px; }
+.correction-slot { width: 100%; }
+.correction-chooser { margin-top: 12px; width: 100%; }
+.correction-explanation { display: block; margin-top: 4px; font-weight: 400; }
+.correction-preview:empty { display: none; }
+.correction-preview { margin-top: 16px; }
+.correction-text p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 16px; }
 .finding-focus { padding: 16px; background: var(--info-bg); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 16px; }
 .brief-group { margin: 14px 10px 6px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .brief-field { padding: 10px 10px 12px; margin-bottom: 4px; border-radius: 10px; display: flex; flex-direction: column; gap: 4px; }
